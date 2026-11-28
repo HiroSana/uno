@@ -1,0 +1,246 @@
+import { applyAction, createGame, engines, getPlayerView } from '../game/index.ts';
+import type { Color, GameAction, GameMode } from '../game/types.ts';
+import type { ActionReceipt, RoomMember, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
+
+export const MODE_LIMITS: Record<GameMode, number> = {
+  classic: 10, custom: 10, express: 4, 'all-wild': 10, flip: 10, 'no-mercy': 6, flex: 8,
+};
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const COLORS: Color[] = ['red', 'yellow', 'green', 'blue', 'pink', 'teal', 'orange', 'purple'];
+const MAX_BODY_BYTES = 16_384;
+const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' };
+
+class ApiError extends Error {
+  status: number;
+  code: string;
+  room?: RoomSnapshot;
+  constructor(status: number, code: string, message: string, room?: RoomSnapshot) {
+    super(message); this.status = status; this.code = code; this.room = room;
+  }
+}
+function fail(status: number, code: string, message: string, room?: RoomSnapshot): never {
+  throw new ApiError(status, code, message, room);
+}
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), n => n.toString(16).padStart(2, '0')).join('');
+}
+function roomCode(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), n => CODE_ALPHABET[n & 31]).join('');
+}
+async function digest(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+}
+function object(value: unknown, label = 'Dữ liệu'): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(400, 'INVALID_BODY', `${label} phải là đối tượng JSON.`);
+  return value as Record<string, unknown>;
+}
+async function bodyOf(request: Request): Promise<Record<string, unknown>> {
+  if (Number(request.headers.get('content-length') || '0') > MAX_BODY_BYTES) fail(413, 'BODY_TOO_LARGE', 'Yêu cầu quá lớn.');
+  const reader = request.body?.getReader();
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  if (reader) {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_BODY_BYTES) { await reader.cancel(); fail(413, 'BODY_TOO_LARGE', 'Yêu cầu quá lớn.'); }
+      chunks.push(part.value);
+    }
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+  let parsed: unknown;
+  try { parsed = JSON.parse(new TextDecoder().decode(bytes) || '{}'); }
+  catch { fail(400, 'INVALID_JSON', 'Nội dung JSON không hợp lệ.'); }
+  return object(parsed);
+}
+function playerName(value: unknown): string {
+  if (typeof value !== 'string') fail(400, 'INVALID_NAME', 'Hãy nhập tên người chơi.');
+  const name = value.trim().replace(/\s+/g, ' ');
+  if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/.test(name)) fail(400, 'INVALID_NAME', 'Tên cần từ 1 đến 32 ký tự, không chứa ký tự điều khiển.');
+  return name;
+}
+function validMode(value: unknown): GameMode {
+  if (typeof value !== 'string' || !Object.hasOwn(MODE_LIMITS, value) || !Object.hasOwn(engines, value) || !engines[value as GameMode]) {
+    fail(422, 'MODE_UNAVAILABLE', 'Biến thể này chưa sẵn sàng cho phòng trực tuyến.');
+  }
+  return value as GameMode;
+}
+function requestId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{8,100}$/.test(value)) fail(400, 'INVALID_ACTION_ID', 'Mỗi yêu cầu cần actionId duy nhất, từ 8 đến 100 ký tự.');
+  return value;
+}
+async function credential(request: Request): Promise<string> {
+  const match = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '');
+  if (!match) fail(401, 'AUTH_REQUIRED', 'Cần mã truy cập riêng của bạn để vào lại ghế này.');
+  return digest(match[1]);
+}
+function memberFor(room: RoomRecord, tokenHash: string): RoomMember {
+  const member = room.members.find(m => m.tokenHash === tokenHash);
+  if (!member) fail(401, 'INVALID_TOKEN', 'Mã truy cập không thuộc phòng này. Hãy dùng thiết bị đã tham gia hoặc vào một ghế mới.');
+  return member;
+}
+function snapshot(room: RoomRecord, member: RoomMember): RoomSnapshot {
+  return {
+    code: room.code, mode: room.mode, status: room.status, version: room.version, round: room.round,
+    minPlayers: 2, maxPlayers: MODE_LIMITS[room.mode], hostId: room.hostId,
+    members: room.members.map(({ id, name, seat, ready }) => ({ id, name, seat, ready })),
+    me: { id: member.id, seat: member.seat, isHost: member.id === room.hostId },
+    view: room.game ? getPlayerView(room.game, member.seat) : null,
+    createdAt: room.createdAt, updatedAt: room.updatedAt,
+  };
+}
+function requireHost(room: RoomRecord, member: RoomMember): void {
+  if (room.hostId !== member.id) fail(403, 'HOST_ONLY', 'Chỉ chủ phòng có thể thực hiện thao tác này.', snapshot(room, member));
+}
+/** Validate and construct every field; a browser can never select its actor seat. */
+function gameAction(value: unknown, player: number): GameAction {
+  const raw = object(value, 'Hành động');
+  if ('player' in raw) fail(403, 'ACTOR_IS_SERVER_OWNED', 'Máy chủ tự xác định ghế của bạn; không gửi trường player.');
+  const type = raw.type;
+  if (typeof type !== 'string') fail(400, 'INVALID_ACTION', 'Hành động cần có loại hợp lệ.');
+  const allowed: Record<string, string[]> = {
+    play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], pass: [],
+    'choose-color': ['color'], 'choose-target': ['target', 'uno'],
+    challenge: [], accept: [], uno: [], catch: ['target'],
+  };
+  if (!Object.hasOwn(allowed, type)) fail(400, 'INVALID_ACTION', 'Hành động không được hỗ trợ.');
+  if (Object.keys(raw).some(key => key !== 'type' && !allowed[type].includes(key))) fail(400, 'INVALID_ACTION_FIELD', 'Hành động có trường không được hỗ trợ.');
+  if ('color' in raw && (typeof raw.color !== 'string' || !COLORS.includes(raw.color as Color))) fail(400, 'INVALID_COLOR', 'Màu được chọn không hợp lệ.');
+  if ('target' in raw && (!Number.isInteger(raw.target) || (raw.target as number) < 0 || (raw.target as number) > 9)) fail(400, 'INVALID_TARGET', 'Ghế mục tiêu không hợp lệ.');
+  for (const key of ['uno', 'flex']) if (key in raw && typeof raw[key] !== 'boolean') fail(400, 'INVALID_ACTION_FIELD', `${key} cần là true hoặc false.`);
+  if (type === 'play' && (typeof raw.cardId !== 'string' || !raw.cardId || raw.cardId.length > 80)) fail(400, 'INVALID_CARD', 'Mã lá bài không hợp lệ.');
+  if (type === 'choose-color' && !raw.color) fail(400, 'INVALID_COLOR', 'Hãy chọn một màu.');
+  if (['choose-target', 'catch'].includes(type) && raw.target === undefined) fail(400, 'INVALID_TARGET', 'Hãy chọn người chơi mục tiêu.');
+  // raw is fully whitelisted above. Keep property order deterministic for receipt fingerprints.
+  const clean: Record<string, unknown> = { type, player };
+  for (const key of allowed[type]) if (raw[key] !== undefined) clean[key] = raw[key];
+  return clean as unknown as GameAction;
+}
+
+export interface ApiOptions { now?: () => number; maxCasRetries?: number }
+export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (request: Request) => Promise<Response> {
+  const now = options.now ?? Date.now;
+  const retries = options.maxCasRetries ?? 10;
+  async function load(code: string): Promise<RoomRecord> {
+    const room = await store.get(code);
+    if (!room) fail(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng. Hãy kiểm tra mã gồm 6 ký tự.');
+    return room;
+  }
+  async function enroll(body: Record<string, unknown>, code?: string): Promise<Response> {
+    const name = playerName(body.name);
+    const token = randomHex(32), tokenHash = await digest(token), id = randomHex(12);
+    if (!code) {
+      const mode = validMode(body.mode ?? 'classic');
+      for (let attempt = 0; attempt < retries; attempt++) {
+        const time = now();
+        const member: RoomMember = { id, name, seat: 0, ready: false, tokenHash };
+        const room: RoomRecord = {
+          schema: 1, code: roomCode(), mode, version: 1, status: 'lobby', hostId: id,
+          members: [member], round: 0, lastGameRevision: -1, game: null, createdAt: time, updatedAt: time,
+        };
+        if (await store.insert(room)) return json({ token, room: snapshot(room, member) }, 201);
+      }
+      fail(503, 'CREATE_BUSY', 'Chưa tạo được phòng. Bạn hãy thử lại.');
+    }
+    for (let attempt = 0; attempt < retries; attempt++) {
+      const room = await load(code);
+      if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Ván đã bắt đầu. Chỉ người đã có ghế mới có thể kết nối lại.');
+      if (room.members.length >= MODE_LIMITS[room.mode]) fail(409, 'ROOM_FULL', `Phòng đã đủ ${MODE_LIMITS[room.mode]} người chơi.`);
+      const member: RoomMember = { id, name, seat: room.members.length, ready: false, tokenHash };
+      const next = structuredClone(room);
+      next.members.push(member); next.version++; next.updatedAt = now();
+      if (await store.compareAndSwap(room.version, next)) return json({ token, room: snapshot(next, member) }, 201);
+    }
+    fail(409, 'ROOM_BUSY', 'Phòng đang nhận thay đổi khác. Hãy thử tham gia lại.');
+  }
+  async function mutate(code: string, route: string, body: Record<string, unknown>, tokenHash: string): Promise<Response> {
+    const actionId = requestId(body.actionId);
+    for (let attempt = 0; attempt < retries; attempt++) {
+      const room = await load(code), member = memberFor(room, tokenHash);
+      let action: GameAction | undefined;
+      let fingerprintInput: unknown;
+      if (route === 'action') {
+        if (!Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) fail(400, 'INVALID_REVISION', 'Hãy gửi expectedRevision của góc nhìn hiện tại.');
+        action = gameAction(body.action, member.seat);
+        fingerprintInput = [route, body.expectedRevision, action];
+      } else if (route === 'ready') {
+        if (typeof body.ready !== 'boolean') fail(400, 'INVALID_READY', 'Trạng thái sẵn sàng cần là true hoặc false.');
+        fingerprintInput = [route, body.ready];
+      } else fingerprintInput = [route];
+      const fingerprint = await digest(JSON.stringify(fingerprintInput));
+      const prior = await store.receipt(code, member.id, actionId);
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) fail(409, 'ACTION_ID_REUSED', 'actionId này đã dùng cho yêu cầu khác. Hãy tạo mã mới.', snapshot(room, member));
+        const latest = await load(code);
+        return json({ room: snapshot(latest, memberFor(latest, tokenHash)), duplicate: true });
+      }
+      const next = structuredClone(room);
+      if (route === 'ready') {
+        if (room.status !== 'lobby') fail(409, 'NOT_IN_LOBBY', 'Chỉ đổi sẵn sàng khi đang ở phòng chờ.', snapshot(room, member));
+        next.members[member.seat].ready = body.ready as boolean;
+      } else if (route === 'start') {
+        requireHost(room, member);
+        if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Phòng đã bắt đầu ván.', snapshot(room, member));
+        if (room.members.length < 2) fail(409, 'NEED_MORE_PLAYERS', 'Cần ít nhất 2 người thật để bắt đầu.', snapshot(room, member));
+        if (!room.members.every(m => m.ready)) fail(409, 'PLAYERS_NOT_READY', 'Tất cả người chơi, kể cả chủ phòng, cần bấm sẵn sàng.', snapshot(room, member));
+        next.game = createGame({ mode: room.mode, seed: randomHex(24), players: room.members.map(m => m.name), ...(room.round ? { dealer: room.round % room.members.length } : {}), custom: { sevenZero: room.mode === 'custom' } });
+        next.game.revision = room.lastGameRevision + 1;
+        next.lastGameRevision = next.game.revision;
+        next.round++; next.status = 'playing';
+      } else if (route === 'action') {
+        if (room.status !== 'playing' || !room.game) fail(409, 'GAME_NOT_PLAYING', 'Phòng hiện không có ván đang chơi.', snapshot(room, member));
+        if (body.expectedRevision !== room.game.revision) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member));
+        const result = applyAction(room.game, action!);
+        if (result.error) fail(422, 'ILLEGAL_ACTION', result.error, snapshot(room, member));
+        next.game = result.state;
+        next.lastGameRevision = result.state.revision;
+        if (['round-over', 'stalled'].includes(result.state.phase)) next.status = 'finished';
+      } else if (route === 'rematch') {
+        requireHost(room, member);
+        if (room.status !== 'finished') fail(409, 'ROUND_NOT_FINISHED', 'Chờ ván hiện tại kết thúc trước khi mở ván mới.', snapshot(room, member));
+        next.status = 'lobby'; next.game = null;
+        next.members.forEach(m => { m.ready = false; });
+      } else fail(404, 'ENDPOINT_NOT_FOUND', 'Không có thao tác này.');
+      next.version++; next.updatedAt = now();
+      const receipt: ActionReceipt = { roomCode: code, memberId: member.id, actionId, fingerprint, appliedVersion: next.version, createdAt: next.updatedAt };
+      if (await store.compareAndSwap(room.version, next, receipt)) return json({ room: snapshot(next, next.members[member.seat]) });
+      // The winning mutation may have altered readiness, phase, actor, or revision. Reload all of it.
+    }
+    const latest = await load(code);
+    fail(409, 'ROOM_BUSY', 'Có nhiều thao tác cùng lúc. Đã cập nhật bàn; hãy thử lại.', snapshot(latest, memberFor(latest, tokenHash)));
+  }
+  return async function handle(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const path = url.pathname.replace(/\/+$/, '');
+      if (request.method === 'GET' && path === '/api/rooms/modes') {
+        return json({ modes: Object.keys(engines).filter(mode => engines[mode as GameMode]).map(mode => ({ mode, minPlayers: 2, maxPlayers: MODE_LIMITS[mode as GameMode] })) });
+      }
+      if (request.method === 'POST') {
+        const origin = request.headers.get('origin');
+        if (origin && origin !== url.origin) fail(403, 'CROSS_ORIGIN', 'Yêu cầu cần xuất phát từ trang trò chơi này.');
+      }
+      if (path === '/api/rooms' && request.method === 'POST') return await enroll(await bodyOf(request));
+      const match = /^\/api\/rooms\/([A-Za-z2-9]{6})(?:\/(join|reconnect|ready|start|action|rematch))?$/.exec(path);
+      if (!match) fail(404, 'ENDPOINT_NOT_FOUND', 'Không tìm thấy đường dẫn phòng.');
+      const code = match[1].toUpperCase(), route = match[2] ?? '';
+      if (route === 'join' && request.method === 'POST') return await enroll(await bodyOf(request), code);
+      const tokenHash = await credential(request);
+      if ((!route && request.method === 'GET') || (route === 'reconnect' && request.method === 'POST')) {
+        const room = await load(code); return json({ room: snapshot(room, memberFor(room, tokenHash)) });
+      }
+      if (['ready', 'start', 'action', 'rematch'].includes(route) && request.method === 'POST') return await mutate(code, route, await bodyOf(request), tokenHash);
+      fail(405, 'METHOD_NOT_ALLOWED', 'Phương thức HTTP không phù hợp với thao tác này.');
+    } catch (error) {
+      if (error instanceof ApiError) return json({ error: error.message, code: error.code, ...(error.room ? { room: error.room } : {}) }, error.status);
+      return json({ error: 'Máy chủ chưa xử lý được yêu cầu. Trạng thái đã lưu vẫn được giữ; hãy thử kết nối lại.', code: 'SERVER_ERROR' }, 500);
+    }
+  };
+}

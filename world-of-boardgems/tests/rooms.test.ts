@@ -1,0 +1,312 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApiHandler } from '../src/server/api.ts';
+import { SqliteRoomStore } from '../src/server/sqlite-store.ts';
+import { D1RoomStore } from '../src/server/d1-store.ts';
+import type { D1Database, D1Result, D1Statement } from '../src/server/d1-store.ts';
+import type { ActionReceipt, RoomRecord, RoomSnapshot, RoomStore } from '../src/server/types.ts';
+import type { CardFace, GameAction, GameState, PlayerView } from '../src/game/types.ts';
+import { chooseBotAction } from '../src/game/bot.ts';
+import { createWorker } from '../src/server/worker.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+interface Reply { token?: string; room?: RoomSnapshot; duplicate?: boolean; error?: string; code?: string; modes?: {mode: string; maxPlayers: number}[] }
+let nextId = 0;
+const actionId = () => `test-action-${++nextId}`;
+function client(handler: (request: Request) => Promise<Response>) {
+  return async (path: string, method = 'GET', data?: unknown, token?: string) => {
+    const response = await handler(new Request(`https://boardgems.test/api/rooms${path}`, {
+      method,
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(data === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      ...(data === undefined ? {} : { body: JSON.stringify(data) }),
+    }));
+    return { status: response.status, data: await response.json() as Reply, headers: response.headers };
+  };
+}
+async function setup(mode = 'classic', count = 2, override?: RoomStore) {
+  const sqlite = new SqliteRoomStore(); sqlite.migrate();
+  const store = override ?? sqlite;
+  const call = client(createApiHandler(store));
+  const host = await call('', 'POST', { mode, name: 'An' });
+  assert.equal(host.status, 201, JSON.stringify(host.data));
+  const code = host.data.room!.code;
+  const tokens = [host.data.token!];
+  for (let i = 1; i < count; i++) {
+    const joined = await call(`/${code}/join`, 'POST', { name: `Người ${i + 1}` });
+    assert.equal(joined.status, 201); tokens.push(joined.data.token!);
+  }
+  return { sqlite, store, call, code, tokens };
+}
+type Setup = Awaited<ReturnType<typeof setup>>;
+async function start(s: Setup) {
+  for (const token of s.tokens) assert.equal((await s.call(`/${s.code}/ready`, 'POST', { ready: true, actionId: actionId() }, token)).status, 200);
+  const result = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[0]);
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  return result.data.room!;
+}
+function withoutPlayer(action: GameAction): Omit<GameAction, 'player'> {
+  const { player: _player, ...rest } = action;
+  return rest;
+}
+function minimalAction(view: PlayerView | GameState): Record<string, unknown> {
+  if (view.phase === 'choose-color') return { type: 'choose-color', color: 'red' };
+  if (view.phase === 'challenge') return { type: 'accept' };
+  return { type: view.phase === 'drawn' ? 'pass' : 'draw' };
+}
+function assertPrivate(room: RoomSnapshot, tokens: string[]) {
+  const text = JSON.stringify(room);
+  for (const key of ['token', 'tokenHash', 'seed', 'rng', 'deck', 'discard', 'removed', 'privateReveal']) assert.equal(text.includes(`"${key}":`), false, `leaked ${key}`);
+  for (const token of tokens) assert.equal(text.includes(token), false);
+  for (const member of room.members) assert.deepEqual(Object.keys(member).sort(), ['id', 'name', 'ready', 'seat']);
+  for (const player of room.view?.players ?? []) assert.equal('hand' in player, false);
+  if (room.view?.pending) for (const key of ['guilty', 'reveal']) assert.equal(key in room.view.pending, false);
+}
+
+test('Rooms create independent credentials, enforce authorization and expose only own snapshots', async () => {
+  const s = await setup();
+  try {
+    assert.match(s.code, /^[A-HJ-NP-Z2-9]{6}$/);
+    assert.notEqual(s.tokens[0], s.tokens[1]);
+    const record = (await s.store.get(s.code))!;
+    assert.equal(record.members.length, 2);
+    assert.ok(record.members.every(m => /^[a-f0-9]{64}$/.test(m.tokenHash)));
+    for (const token of s.tokens) assert.equal(JSON.stringify(record).includes(token), false);
+    assert.equal((await s.call(`/${s.code}`)).status, 401);
+    assert.equal((await s.call(`/${s.code}`, 'GET', undefined, 'a'.repeat(64))).status, 401);
+    for (let seat = 0; seat < s.tokens.length; seat++) {
+      const response = await s.call(`/${s.code}`, 'GET', undefined, s.tokens[seat]);
+      assert.equal(response.status, 200); assert.equal(response.data.token, undefined);
+      assert.equal(response.data.room!.me.seat, seat); assertPrivate(response.data.room!, s.tokens);
+      assert.match(response.headers.get('cache-control')!, /no-store/);
+    }
+    const connected = await s.call(`/${s.code}/reconnect`, 'POST', {}, s.tokens[1]);
+    assert.equal(connected.data.room!.me.id, record.members[1].id);
+    assert.equal(connected.data.token, undefined);
+  } finally { s.sqlite.close(); }
+});
+
+test('SQLite restart retains the same token seat, authority state and dedupe receipts', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'boardgems-room-test-'));
+  const filename = join(directory, 'rooms.sqlite');
+  let store = new SqliteRoomStore(filename); store.migrate();
+  try {
+    let call = client(createApiHandler(store));
+    const created = await call('', 'POST', { name: 'Bền', mode: 'classic' });
+    const code = created.data.room!.code, token = created.data.token!, id = created.data.room!.me.id;
+    const ready = { ready: true, actionId: actionId() };
+    assert.equal((await call(`/${code}/ready`, 'POST', ready, token)).status, 200);
+    const before = await store.get(code);
+    store.close(); store = new SqliteRoomStore(filename); store.migrate();
+    call = client(createApiHandler(store));
+    const connected = await call(`/${code}/reconnect`, 'POST', {}, token);
+    assert.equal(connected.status, 200); assert.equal(connected.data.room!.me.id, id); assert.equal(connected.data.room!.members[0].ready, true);
+    assert.equal((await call(`/${code}/ready`, 'POST', ready, token)).data.duplicate, true);
+    assert.deepEqual(await store.get(code), before);
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Lobby requires >=2 humans, all ready, host authority, mode limits and no mid-game enrollment', async () => {
+  const s = await setup('classic', 1);
+  try {
+    let response = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[0]);
+    assert.equal(response.data.code, 'NEED_MORE_PLAYERS');
+    const join = await s.call(`/${s.code}/join`, 'POST', { name: 'Bình' }); s.tokens.push(join.data.token!);
+    response = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[1]);
+    assert.equal(response.status, 403);
+    response = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[0]);
+    assert.equal(response.data.code, 'PLAYERS_NOT_READY');
+    const room = await start(s);
+    assert.equal(room.status, 'playing'); assert.equal(room.view!.players.length, 2);
+    assert.deepEqual(room.view!.players.map(p => p.name), ['An', 'Bình']);
+    assert.equal((await s.call(`/${s.code}/join`, 'POST', { name: 'Muộn' })).data.code, 'GAME_ALREADY_STARTED');
+    assert.equal((await s.call(`/${s.code}/rematch`, 'POST', { actionId: actionId() }, s.tokens[0])).data.code, 'ROUND_NOT_FINISHED');
+    const modes = await s.call('/modes');
+    for (const mode of modes.data.modes ?? []) {
+      if (mode.mode === 'express') assert.equal(mode.maxPlayers, 4);
+      if (mode.mode === 'no-mercy') assert.equal(mode.maxPlayers, 6);
+    }
+    const unavailable = await s.call('', 'POST', { name: 'A', mode: 'invented-mode' }); assert.equal(unavailable.status, 422);
+    const full = await setup('classic', 10);
+    try { assert.equal((await full.call(`/${full.code}/join`, 'POST', { name: 'Người 11' })).data.code, 'ROOM_FULL'); }
+    finally { full.sqlite.close(); }
+  } finally { s.sqlite.close(); }
+});
+
+test('Actor derives from token; illegal/out-of-turn requests never mutate; duplicate and late actions are guarded', async () => {
+  const s = await setup();
+  try {
+    const room = await start(s), turn = room.view!.current, other = (turn + 1) % 2;
+    const before = (await s.store.get(s.code))!;
+    const illegal = await s.call(`/${s.code}/action`, 'POST', { actionId: actionId(), expectedRevision: room.view!.revision, action: { type: 'draw' } }, s.tokens[other]);
+    assert.equal(illegal.status, 422);
+    const spoof = await s.call(`/${s.code}/action`, 'POST', { actionId: actionId(), expectedRevision: room.view!.revision, action: { type: 'draw', player: turn } }, s.tokens[other]);
+    assert.equal(spoof.status, 403);
+    assert.deepEqual(await s.store.get(s.code), before);
+    const id = actionId(), request = { actionId: id, expectedRevision: room.view!.revision, action: minimalAction(room.view!) };
+    const success = await s.call(`/${s.code}/action`, 'POST', request, s.tokens[turn]);
+    assert.equal(success.status, 200); assert.equal(success.data.room!.view!.revision, room.view!.revision + 1);
+    const after = await s.store.get(s.code);
+    const duplicate = await s.call(`/${s.code}/action`, 'POST', request, s.tokens[turn]);
+    assert.equal(duplicate.status, 200); assert.equal(duplicate.data.duplicate, true); assert.deepEqual(await s.store.get(s.code), after);
+    const reused = await s.call(`/${s.code}/action`, 'POST', { ...request, action: { type: 'pass' } }, s.tokens[turn]);
+    assert.equal(reused.data.code, 'ACTION_ID_REUSED');
+    const late = await s.call(`/${s.code}/action`, 'POST', { ...request, actionId: actionId() }, s.tokens[turn]);
+    assert.equal(late.status, 409); assert.equal(late.data.code, 'STALE_REVISION'); assertPrivate(late.data.room!, s.tokens);
+    assert.deepEqual(await s.store.get(s.code), after);
+  } finally { s.sqlite.close(); }
+});
+
+async function prepareChallenge(s: Setup): Promise<GameState> {
+  const room = (await s.store.get(s.code))!, game = room.game!;
+  const pool = [...game.deck, ...game.discard, ...game.players.flatMap(p => p.hand)];
+  const take = (wanted: CardFace) => {
+    const index = pool.findIndex(c => c.face.color === wanted.color && c.face.kind === wanted.kind && c.face.value === wanted.value);
+    assert.ok(index >= 0); return pool.splice(index, 1)[0];
+  };
+  game.players[0].hand = [take({ color: 'wild', kind: 'wild4' }), take({ color: 'red', kind: 'number', value: 2 })];
+  game.players[1].hand = [take({ color: 'blue', kind: 'number', value: 4 }), take({ color: 'yellow', kind: 'number', value: 3 })];
+  game.discard = [take({ color: 'red', kind: 'number', value: 5 })]; game.deck = pool;
+  game.current = 0; game.activeColor = 'red'; game.direction = 1; game.phase = 'turn'; game.pending = null;
+  game.drawnCardId = null; game.unoWindow = null; game.unoWindows = []; game.privateReveal = null;
+  const previous = room.version; room.version++;
+  assert.equal(await s.store.compareAndSwap(previous, room), true);
+  return game;
+}
+
+test('Pending challenge guilt and hands stay private; only the challenger receives its authorized reveal', async () => {
+  const s = await setup();
+  try {
+    await start(s); const game = await prepareChallenge(s);
+    const played = await s.call(`/${s.code}/action`, 'POST', {
+      actionId: actionId(), expectedRevision: game.revision,
+      action: { type: 'play', cardId: game.players[0].hand[0].id, color: 'blue', uno: true },
+    }, s.tokens[0]);
+    assert.equal(played.status, 200); assert.equal(played.data.room!.view!.phase, 'challenge');
+    for (const token of s.tokens) {
+      const view = (await s.call(`/${s.code}`, 'GET', undefined, token)).data.room!;
+      assertPrivate(view, s.tokens); assert.equal(view.view!.challengeReveal, null);
+    }
+    const challenge = await s.call(`/${s.code}/action`, 'POST', { actionId: actionId(), expectedRevision: played.data.room!.view!.revision, action: { type: 'challenge' } }, s.tokens[1]);
+    assert.equal(challenge.status, 200); assert.equal(challenge.data.room!.view!.challengeReveal?.guilty, true);
+    const offender = await s.call(`/${s.code}`, 'GET', undefined, s.tokens[0]);
+    assert.equal(offender.data.room!.view!.challengeReveal, null); assertPrivate(offender.data.room!, s.tokens);
+  } finally { s.sqlite.close(); }
+});
+
+test('A whole round completes through independent clients; rematch and reconnection preserve seat and reject old-round requests', async () => {
+  const s = await setup('all-wild');
+  try {
+    let room = await start(s), steps = 0;
+    while (room.status === 'playing' && steps < 2500) {
+      const seat = room.view!.current;
+      const own = (await s.call(`/${s.code}`, 'GET', undefined, s.tokens[seat])).data.room!;
+      // The test drives human API seats with legal decisions; production never imports bot.ts.
+      const action = chooseBotAction(own.view!, 'normal'); assert.ok(action);
+      const result = await s.call(`/${s.code}/action`, 'POST', { actionId: actionId(), expectedRevision: own.view!.revision, action: withoutPlayer(action) }, s.tokens[seat]);
+      assert.equal(result.status, 200, JSON.stringify(result.data)); room = result.data.room!; steps++;
+    }
+    assert.equal(room.status, 'finished'); assert.equal(room.view!.phase, 'round-over'); assert.ok(room.view!.winner !== null);
+    const oldRevision = room.view!.revision, oldId = room.members[1].id;
+    assert.equal((await s.call(`/${s.code}/rematch`, 'POST', { actionId: actionId() }, s.tokens[1])).status, 403);
+    const reset = await s.call(`/${s.code}/rematch`, 'POST', { actionId: actionId() }, s.tokens[0]);
+    assert.equal(reset.data.room!.status, 'lobby'); assert.equal(reset.data.room!.view, null); assert.ok(reset.data.room!.members.every(m => !m.ready));
+    const second = await start(s);
+    assert.equal(second.round, 2); assert.ok(second.view!.revision > oldRevision);
+    const stale = await s.call(`/${s.code}/action`, 'POST', { actionId: actionId(), expectedRevision: oldRevision, action: { type: 'draw' } }, s.tokens[second.view!.current]);
+    assert.equal(stale.data.code, 'STALE_REVISION');
+    const reconnected = await s.call(`/${s.code}/reconnect`, 'POST', {}, s.tokens[1]);
+    assert.equal(reconnected.data.room!.me.id, oldId); assert.equal(reconnected.data.room!.me.seat, 1); assert.equal(reconnected.data.room!.view!.revision, second.view!.revision);
+    assertPrivate(reconnected.data.room!, s.tokens);
+  } finally { s.sqlite.close(); }
+});
+
+class ObservedStore implements RoomStore {
+  inner: RoomStore;
+  conflicts = 0;
+  gate: { remaining: number; done: Promise<void>; release: () => void } | null = null;
+  constructor(inner: RoomStore) { this.inner = inner; }
+  raceNextTwoWrites() {
+    let release = () => {};
+    const done = new Promise<void>(resolve => { release = resolve; });
+    this.gate = { remaining: 2, done, release };
+  }
+  get(code: string) { return this.inner.get(code); }
+  insert(room: RoomRecord) { return this.inner.insert(room); }
+  receipt(code: string, member: string, id: string) { return this.inner.receipt(code, member, id); }
+  async compareAndSwap(version: number, next: RoomRecord, receipt?: ActionReceipt) {
+    const gate = this.gate;
+    if (gate) {
+      if (--gate.remaining === 0) { this.gate = null; gate.release(); }
+      await gate.done;
+    }
+    const result = await this.inner.compareAndSwap(version, next, receipt);
+    if (!result) this.conflicts++;
+    return result;
+  }
+}
+test('Concurrent CAS retries preserve both readiness changes; duplicate concurrent actions commit once', async () => {
+  const db = new SqliteRoomStore(); db.migrate();
+  const observed = new ObservedStore(db), s = await setup('classic', 2, observed);
+  try {
+    observed.raceNextTwoWrites();
+    const ready = await Promise.all(s.tokens.map(token => s.call(`/${s.code}/ready`, 'POST', { ready: true, actionId: actionId() }, token)));
+    assert.ok(ready.every(r => r.status === 200));
+    assert.ok(observed.conflicts >= 1, 'parallel mutations must exercise a failed CAS and retry');
+    assert.ok((await db.get(s.code))!.members.every(m => m.ready));
+    const begun = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[0]);
+    const view = begun.data.room!.view!, token = s.tokens[view.current], before = (await db.get(s.code))!;
+    const request = { actionId: actionId(), expectedRevision: view.revision, action: minimalAction(view) };
+    observed.raceNextTwoWrites();
+    const replies = await Promise.all([s.call(`/${s.code}/action`, 'POST', request, token), s.call(`/${s.code}/action`, 'POST', request, token)]);
+    assert.ok(replies.every(r => r.status === 200), JSON.stringify(replies.map(r => ({status:r.status,code:r.data.code,error:r.data.error,duplicate:r.data.duplicate})))); assert.equal(replies.filter(r => r.data.duplicate).length, 1);
+    const after = (await db.get(s.code))!; assert.equal(after.version, before.version + 1); assert.equal(after.game!.revision, before.game!.revision + 1);
+    const another = { actionId: actionId(), expectedRevision: after.game!.revision, action: minimalAction(after.game!) };
+    const currentToken = s.tokens[after.game!.current];
+    observed.raceNextTwoWrites();
+    const conflicting = await Promise.all([s.call(`/${s.code}/action`, 'POST', another, currentToken), s.call(`/${s.code}/action`, 'POST', { ...another, actionId: actionId() }, currentToken)]);
+    assert.equal(conflicting.filter(r => r.status === 200).length, 1);
+    assert.equal(conflicting.filter(r => r.data.code === 'STALE_REVISION').length, 1);
+  } finally { s.sqlite.close(); db.close(); }
+});
+
+/** A SQLite-backed D1 contract double exercises the same SQL/batch adapter as the deployed Worker. */
+function asD1(sqlite: SqliteRoomStore): D1Database {
+  class Statement implements D1Statement {
+    sql: string;
+    values: (string | number | null)[] = [];
+    constructor(sql: string) { this.sql = sql; }
+    bind(...values: (string | number | null)[]) { this.values = values; return this; }
+    async first<T>() { return (sqlite.db.prepare(this.sql).get(...this.values) ?? null) as T | null; }
+    execute(): D1Result { return { success: true, meta: { changes: Number(sqlite.db.prepare(this.sql).run(...this.values).changes) } }; }
+    async run() { return this.execute(); }
+  }
+  return {
+    prepare(sql: string) { return new Statement(sql); },
+    async batch(statements: D1Statement[]) {
+      sqlite.db.exec('BEGIN IMMEDIATE');
+      try { const result = statements.map(s => (s as Statement).execute()); sqlite.db.exec('COMMIT'); return result; }
+      catch (error) { sqlite.db.exec('ROLLBACK'); throw error; }
+    },
+  };
+}
+test('Worker uses D1 durable adapter; guarded receipt and state commit atomically; assets and API remain separate', async () => {
+  const db = new SqliteRoomStore(); db.migrate();
+  const d1 = asD1(db), store = new D1RoomStore(d1), s = await setup('classic', 2, store);
+  try {
+    await start(s);
+    const worker = createWorker({ '/index.html': { body: btoa('<main>world of boardgems</main>'), contentType: 'text/html; charset=utf-8' } });
+    const response = await worker.fetch(new Request(`https://boardgems.test/api/rooms/${s.code}`, { headers: { Authorization: `Bearer ${s.tokens[1]}` } }), { DB: d1 });
+    assert.equal(response.status, 200); const room = (await response.json() as Reply).room!; assert.equal(room.me.seat, 1); assertPrivate(room, s.tokens);
+    const previous = (await store.get(s.code))!, next = structuredClone(previous); next.version++;
+    const receipt: ActionReceipt = { roomCode: s.code, memberId: next.members[0].id, actionId: actionId(), fingerprint: 'hash', appliedVersion: next.version, createdAt: Date.now() };
+    assert.equal(await store.compareAndSwap(previous.version - 1, next, receipt), false);
+    assert.equal(await store.receipt(s.code, receipt.memberId, receipt.actionId), null);
+    assert.equal(await store.compareAndSwap(previous.version, next, receipt), true);
+    assert.equal((await store.receipt(s.code, receipt.memberId, receipt.actionId))!.appliedVersion, next.version);
+    const page = await worker.fetch(new Request('https://boardgems.test/'), {}); assert.match(await page.text(), /world of boardgems/);
+    const missing = await worker.fetch(new Request('https://boardgems.test/missing.js'), {}); assert.equal(missing.status, 404);
+    const unbound = await worker.fetch(new Request('https://boardgems.test/api/rooms/modes'), {}); assert.equal(unbound.status, 503);
+  } finally { s.sqlite.close(); db.close(); }
+});

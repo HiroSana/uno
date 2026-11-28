@@ -1,0 +1,163 @@
+.hand-card > .playing-card {
+  transition: transform 180ms cubic-bezier(.2,.7,.3,1), box-shadow 180ms;
+}
+
+.hand-card > .playing-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(130deg,#fff6,transparent 52%);
+  transition: opacity 180ms;
+}
+
+.hand-card.playable:focus-visible,
+.hand-card.unplayable:focus-visible {
+  z-index: 10;
+}
+
+.hand-card.playable:focus-visible {
+  filter: brightness(1.08);
+}
+
+.hand-card.playable:focus-visible > .playing-card {
+  transform: translateY(-10px) rotate(-2deg);
+  box-shadow: 0 2px 0 #a6b1af, 0 9px 13px #0006, 0 0 12px #f2c55e8c;
+}
+
+.hand-card.playable:focus-visible > .playing-card::after {
+  opacity: .48;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hand-card.playable:hover {
+    filter: brightness(1.08);
+    z-index: 10;
+  }
+
+  .hand-card.playable:hover > .playing-card {
+    transform: translateY(-10px) rotate(-2deg);
+    box-shadow: 0 2px 0 #a6b1af, 0 9px 13px #0006, 0 0 12px #f2c55e8c;
+  }
+
+  .hand-card.playable:hover > .playing-card::after {
+    opacity: .48;
+  }
+
+  .hand-card.unplayable:hover {
+    filter: brightness(.82) saturate(.88);
+  }
+}
+
+.hand-card.playable:active > .playing-card {
+  transform: translateY(-3px) scale(.96);
+}
+
+.discard-underlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: discard-underlay 300ms linear forwards;
+}
+
+.top-card-motion {
+  position: relative;
+}
+
+.card-landing {
+  --launch-x: 16px;
+  --launch-y: clamp(-65px,-10vh,-38px);
+  --launch-angle: 18deg;
+  animation: card-landing 300ms linear both;
+}
+
+.card-landing.from-hand {
+  --launch-x: -24px;
+  --launch-y: clamp(42px,10vh,76px);
+  --launch-angle: -21deg;
+}
+
+.card-impact {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  transform: rotate(-6deg);
+}
+
+.card-impact-ring {
+  position: absolute;
+  inset: -8% -16%;
+  border: 2px solid #fff0ba;
+  border-radius: 22%;
+  box-shadow: 0 0 18px #f2c55e70, inset 0 0 10px #f2c55e40;
+  animation: card-impact-ring 340ms ease-out 165ms both;
+}
+
+.has-combo .card-impact-ring {
+  border-color: #ffca89;
+  box-shadow: 0 0 22px #f39952, inset 0 0 10px #f2c55e70;
+  animation: card-impact-ring 460ms ease-out 165ms both;
+}
+
+.card-combo {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  padding: 5px 9px;
+  border: 1px solid #ffc476;
+  border-radius: 8px;
+  background: #432819;
+  color: #ffddae;
+  box-shadow: 0 4px 13px #21100980;
+  font-size: clamp(.7rem,1.5vw,.9rem);
+  animation: card-combo 1.25s ease-out 200ms both;
+}
+
+.card-combo strong {
+  color: #fff5dc;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes discard-underlay {
+  0%, 56% { opacity: 1; }
+  75%, 100% { opacity: 0; }
+}
+
+@keyframes card-landing {
+  0% {
+    opacity: .48;
+    transform: translate(var(--launch-x),var(--launch-y)) rotate(var(--launch-angle)) scale(1.1);
+    filter: drop-shadow(0 13px 10px #0005);
+  }
+  38% { opacity: 1; }
+  55% { transform: rotate(-2deg) scale(1.035,.96); filter: none; }
+  75% { transform: translateY(-3px) rotate(1deg) scale(.99,1.015); }
+  100% { transform: none; }
+}
+
+@keyframes card-impact-ring {
+  from { opacity: .85; transform: scale(.83); }
+  to { opacity: 0; transform: scale(1.42); }
+}
+
+@keyframes card-combo {
+  0% { opacity: 0; transform: translate(-50%,8px) scale(.9); }
+  16%, 79% { opacity: 1; transform: translate(-50%,0); }
+  100% { opacity: 0; transform: translate(-50%,-7px); }
+}
+
+.reduced-motion .discard-underlay,
+.reduced-motion .card-impact {
+  display: none;
+}
+
+.reduced-motion .hand-card.playable > .playing-card {
+  transform: none;
+}
