@@ -59,7 +59,7 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation: discard-underlay 300ms linear forwards;
+  animation: discard-underlay var(--card-flight-duration, 640ms) linear forwards;
 }
 
 .top-card-motion {
@@ -70,7 +70,7 @@
   --launch-x: 16px;
   --launch-y: clamp(-65px,-10vh,-38px);
   --launch-angle: 18deg;
-  animation: card-landing 300ms linear both;
+  animation: card-landing var(--card-flight-duration, 640ms) cubic-bezier(.28,.65,.35,1) both;
 }
 
 .card-landing.from-hand {
@@ -93,13 +93,13 @@
   border: 2px solid #fff0ba;
   border-radius: 22%;
   box-shadow: 0 0 18px #f2c55e70, inset 0 0 10px #f2c55e40;
-  animation: card-impact-ring 340ms ease-out 165ms both;
+  animation: card-impact-ring 340ms ease-out var(--card-impact-delay, 384ms) both;
 }
 
 .has-combo .card-impact-ring {
   border-color: #ffca89;
   box-shadow: 0 0 22px #f39952, inset 0 0 10px #f2c55e70;
-  animation: card-impact-ring 460ms ease-out 165ms both;
+  animation: card-impact-ring 460ms ease-out var(--card-impact-delay, 384ms) both;
 }
 
 .card-combo {
@@ -136,8 +136,8 @@
     filter: drop-shadow(0 13px 10px #0005);
   }
   38% { opacity: 1; }
-  55% { transform: rotate(-2deg) scale(1.035,.96); filter: none; }
-  75% { transform: translateY(-3px) rotate(1deg) scale(.99,1.015); }
+  60% { transform: rotate(-2deg) scale(1.035,.96); filter: none; }
+  78% { transform: translateY(-3px) rotate(1deg) scale(.99,1.015); }
   100% { transform: none; }
 }
 
@@ -286,7 +286,7 @@
   position: absolute;
   inset: 0 auto auto 0;
   opacity: 0;
-  animation: card-flies-to-hand 580ms cubic-bezier(.3,.65,.45,1) calc(var(--flight-index) * 48ms) both;
+  animation: card-flies-to-hand calc(var(--card-flight-duration, 640ms) * .95) cubic-bezier(.3,.65,.45,1) calc(var(--flight-index) * 48ms) both;
 }
 
 .draw-receipt-count {
@@ -384,7 +384,6 @@
 
 .card-landing.heavy-impact {
   animation-name: heavy-card-landing;
-  animation-duration: 440ms;
 }
 
 .card-impact {
@@ -404,7 +403,11 @@
 }
 
 .card-combo {
-  animation: blockbuster-score 1.65s cubic-bezier(.19,.68,.25,1) 180ms both;
+  animation: blockbuster-score 1.65s cubic-bezier(.19,.68,.25,1) var(--card-impact-delay, 384ms) both;
+}
+
+.confirmed-flight .card-combo {
+  animation-delay: 0ms;
 }
 
 .stack-alert-mine {
@@ -445,10 +448,10 @@
 @keyframes heavy-card-landing {
   0% { opacity: .38; transform: translate(var(--launch-x),var(--launch-y)) rotate(var(--launch-angle)) scale(1.16); }
   24% { opacity: 1; }
-  35% { transform: translateY(4px) rotate(-3deg) scale(1.1,.88); }
-  50% { transform: translate(-3px,-4px) rotate(2deg) scale(.98,1.07); }
-  64% { transform: translate(3px,1px) rotate(-1deg) scale(1.02,.98); }
-  80% { transform: translate(-1px,-1px); }
+  60% { transform: translateY(4px) rotate(-3deg) scale(1.1,.88); }
+  72% { transform: translate(-3px,-4px) rotate(2deg) scale(.98,1.07); }
+  83% { transform: translate(3px,1px) rotate(-1deg) scale(1.02,.98); }
+  92% { transform: translate(-1px,-1px); }
   100% { transform: none; }
 }
 

@@ -3,5 +3,6 @@ import App from './App.tsx';
 import './styles.css';
 import './ui/card-effects.css';
 import './ui/action-effects.css';
+import './ui/customization.css';
 
 createRoot(document.getElementById('root')!).render(<App/>);

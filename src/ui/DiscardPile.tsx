@@ -12,6 +12,7 @@ export type CardPreview = {
   previousFace: CardFace;
   revision: number;
   stack: number;
+  impactDelay: number;
   x: number;
   y: number;
 };
@@ -23,6 +24,7 @@ type Impact = {
   previousFace:CardFace;
   power:number;
   tint:string;
+  impactDelay:number;
   preview?:CardPreview;
   combo?:Combo;
 };
@@ -33,13 +35,14 @@ function previewPower({card,stack}:CardPreview):number {
   return Math.max(5,stack+penalty);
 }
 
-export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}:{
+export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview,impactDelay}:{
   view:PlayerView;
   game:object|string|null;
   round:number;
   soundEnabled:boolean;
   reducedMotion:boolean;
   preview?:CardPreview;
+  impactDelay:number;
 }) {
   const prior=useRef<{view:PlayerView;game:typeof game;round:number;preview?:CardPreview}|null>(null);
   const [impact,setImpact]=useState<Impact|null>(null);
@@ -52,7 +55,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}
       return;
     }
     if(preview&&preview!==before.preview){
-      sound(previewPower(preview)>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
+      sound(previewPower(preview)>=6?'combo':'card',soundEnabled,reducedMotion?0:preview.impactDelay/1000);
     }
     const lastSeen=before.view.logs.at(-1)?.id??0;
     const newLogs=view.logs.filter(entry=>entry.id>lastSeen);
@@ -81,11 +84,12 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}
       previousFace:before.view.topCard.face,
       power,
       tint:power>=6?'#ff943e':COLORS[view.activeColor].hex,
+      impactDelay,
       preview:confirmedPreview,
       combo
     });
-    if(!confirmedPreview)sound(stacked||power>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
-  },[view,game,round,soundEnabled,reducedMotion,preview]);
+    if(!confirmedPreview)sound(stacked||power>=6?'combo':'card',soundEnabled,reducedMotion?0:impactDelay/1000);
+  },[view,game,round,soundEnabled,reducedMotion,preview,impactDelay]);
 
   const landing=impact?.cardId===view.topCard.id&&impact.side===view.side?impact:null;
   const previous=prior.current;
@@ -109,8 +113,8 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}
       >
         <CardArt face={face}/>
       </div>
-      {power>0&&!reducedMotion&&<CinematicBurst key={`burst-${flightKey}`} amount={power} tint={tint} delay={145}/>}
-      {power>0&&<div className={`card-impact${combo?' has-combo':''}`} key={`impact-${flightKey}`} aria-hidden="true">
+      {power>0&&!reducedMotion&&<CinematicBurst key={`burst-${flightKey}`} amount={power} tint={tint} delay={flight?.impactDelay??landing?.impactDelay??impactDelay}/>}
+      {power>0&&<div className={`card-impact${combo?' has-combo':''}${landing?.preview&&!preview?' confirmed-flight':''}`} key={`impact-${flightKey}`} aria-hidden="true">
         <span className="card-impact-ring"/>
         {combo&&<span className="card-combo">
           <Icon name="bolt" size={15}/>

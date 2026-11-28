@@ -111,11 +111,6 @@
 
   .launched-card.card-landing {
     animation-name: launch-across-table;
-    animation-duration: 330ms;
-  }
-
-  .launched-card.card-landing.heavy-impact {
-    animation-duration: 400ms;
   }
 
   .opponent.current .opponent-info {
@@ -172,8 +167,8 @@
 @keyframes launch-across-table {
   0% { opacity: .9; transform: translate(var(--launch-x), var(--launch-y)) rotate(-17deg) scale(.85); }
   30% { opacity: 1; }
-  49% { transform: translateY(3px) rotate(2deg) scale(1.07,.91); filter: brightness(1.22); }
-  68% { transform: translateY(-4px) rotate(-3deg) scale(.985,1.035); }
+  60% { transform: translateY(3px) rotate(2deg) scale(1.07,.91); filter: brightness(1.22); }
+  78% { transform: translateY(-4px) rotate(-3deg) scale(.985,1.035); }
   100% { transform: none; filter: none; }
 }
 
