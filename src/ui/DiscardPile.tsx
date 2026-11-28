@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { CardFace, PlayerView } from '../game/types.ts';
-import { CardArt } from './Card.tsx';
+import { CardArt, COLORS } from './Card.tsx';
+import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 import { sound } from './sound.ts';
 
@@ -11,6 +12,8 @@ type Impact = {
   side:PlayerView['side'];
   fromHand:boolean;
   previousFace:CardFace;
+  power:number;
+  tint:string;
   combo?:Combo;
 };
 
@@ -38,21 +41,25 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
 
     let combo:Combo|undefined;
     const pending=view.pending;
-    if(pending?.kind==='stack'&&pending.offender===played.player&&pending.lastAmount&&pending.amount&&pending.amount>pending.lastAmount){
+    if(pending?.kind==='stack'&&pending.offender===played.player&&pending.lastAmount&&pending.amount){
       combo={base:pending.amount-pending.lastAmount,added:pending.lastAmount,total:pending.amount};
     }else if(played.card?.kind==='discard-all'){
       const discarded=newLogs.find(entry=>entry.id===played.id-1&&entry.kind==='discard-all')?.count;
       if(discarded)combo={discarded};
     }
+    const power=combo?('total' in combo?combo.total:Math.max(6,combo.discarded)):played.card?.kind==='number'?2:5;
+    const stacked=combo&&'total' in combo&&combo.base>0;
     setImpact({
       logId:played.id,
       cardId:view.topCard.id,
       side:view.side,
       fromHand:played.player===view.me,
       previousFace:before.view.topCard.face,
+      power,
+      tint:power>=6?'#ff943e':COLORS[view.activeColor].hex,
       combo
     });
-    sound(combo?'combo':'card',soundEnabled,reducedMotion?0:.145);
+    sound(stacked||power>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
   },[view,game,round,soundEnabled,reducedMotion]);
 
   const landing=impact?.cardId===view.topCard.id&&impact.side===view.side?impact:null;
@@ -63,16 +70,19 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
       {landing&&<div className="discard-underlay" key={landing.logId} aria-hidden="true"><CardArt face={landing.previousFace}/></div>}
       <div
         key={`${view.topCard.id}-${view.side}-${landing?.logId??'idle'}`}
-        className={`top-card-motion${landing?' card-landing':''}${landing?.fromHand?' from-hand':''}`}
+        className={`top-card-motion${landing?' card-landing':''}${landing?.fromHand?' from-hand':''}${landing&&landing.power>=6?' heavy-impact':''}`}
       >
         <CardArt face={view.topCard.face}/>
       </div>
+      {landing&&!reducedMotion&&<CinematicBurst key={`burst-${landing.logId}`} amount={landing.power} tint={landing.tint} delay={145}/>}
       {landing&&<div className={`card-impact${combo?' has-combo':''}`} key={`impact-${landing.logId}`} aria-hidden="true">
         <span className="card-impact-ring"/>
         {combo&&<span className="card-combo">
           <Icon name="bolt" size={15}/>
           {'total' in combo
-            ? <><span>+{combo.base} + {combo.added}</span><strong>= +{combo.total}</strong></>
+            ? combo.base>0
+              ? <><span>+{combo.base} + {combo.added}</span><strong>= +{combo.total}</strong></>
+              : <strong>+{combo.total} lá phạt</strong>
             : <strong>Bỏ thêm {combo.discarded} lá</strong>}
         </span>}
       </div>}

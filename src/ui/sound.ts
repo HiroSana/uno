@@ -51,6 +51,15 @@ export function sound(kind:'card'|'combo'|'draw'|'uno'|'win'|'error',enabled:boo
       if(kind==='combo'){
         cardImpact(context,now+.079,.57);
         cardImpact(context,now+.147,.41);
+        const bass=context.createOscillator(), gain=context.createGain();
+        bass.type='triangle';
+        bass.frequency.setValueAtTime(116,now);
+        bass.frequency.exponentialRampToValueAtTime(41,now+.29);
+        gain.gain.setValueAtTime(.001,now);
+        gain.gain.linearRampToValueAtTime(.16,now+.018);
+        gain.gain.exponentialRampToValueAtTime(.001,now+.34);
+        bass.connect(gain).connect(context.destination);
+        bass.start(now);bass.stop(now+.35);
       }
       return;
     }

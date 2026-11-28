@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { PlayerView } from '../game/types.ts';
 import { CardArt } from './Card.tsx';
+import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 
 export function TurnBanner({ view, online, busy, completed }: {
@@ -65,7 +66,7 @@ export function StackAlert({ view }: { view: PlayerView }) {
   );
 }
 
-export function DrawFeedback({ view }: { view: PlayerView }) {
+export function DrawFeedback({ view, reducedMotion }: { view: PlayerView; reducedMotion: boolean }) {
   const drawn = view.stats.drawn[view.me];
   const lastDrawn = useRef(drawn);
   const [receipt, setReceipt] = useState<{ total: number; count: number } | null>(null);
@@ -87,6 +88,7 @@ export function DrawFeedback({ view }: { view: PlayerView }) {
       </span>
       {receipt && (
         <div className={`draw-receipt ${receipt.count > 1 ? 'draw-receipt-multiple' : ''}`} key={receipt.total} aria-hidden="true">
+          {!reducedMotion && <CinematicBurst amount={receipt.count > 1 ? receipt.count + 3 : 1} tint={receipt.count > 1 ? '#ff923f' : '#ffdc85'} />}
           {Array.from({ length: Math.min(receipt.count, 5) }, (_, index) => (
             <span key={index} className="draw-flying-card" style={{ '--flight-index': index } as CSSProperties}><CardArt back /></span>
           ))}
