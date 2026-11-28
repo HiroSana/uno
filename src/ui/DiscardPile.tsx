@@ -35,7 +35,7 @@ function previewPower({card,stack}:CardPreview):number {
   return Math.max(5,stack+penalty);
 }
 
-export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview,impactDelay}:{
+export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview,impactDelay,caption='LÁ TRÊN BÀN'}:{
   view:PlayerView;
   game:object|string|null;
   round:number;
@@ -43,6 +43,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview,
   reducedMotion:boolean;
   preview?:CardPreview;
   impactDelay:number;
+  caption?:string;
 }) {
   const prior=useRef<{view:PlayerView;game:typeof game;round:number;preview?:CardPreview}|null>(null);
   const [impact,setImpact]=useState<Impact|null>(null);
@@ -125,7 +126,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview,
             : <strong>Bỏ thêm {combo.discarded} lá</strong>}
         </span>}
       </div>}
-      <span className={`pile-caption${preview?' pending-caption':''}`}>{preview?'ĐANG XÁC NHẬN':'LÁ TRÊN BÀN'}</span>
+      <span className={`pile-caption${preview?' pending-caption':''}`}>{preview?'ĐANG XÁC NHẬN':caption}</span>
     </div>
   );
 }

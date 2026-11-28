@@ -111,7 +111,7 @@ function gameAction(value: unknown, player: number): GameAction {
   const type = raw.type;
   if (typeof type !== 'string') fail(400, 'INVALID_ACTION', 'Hành động cần có loại hợp lệ.');
   const allowed: Record<string, string[]> = {
-    play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], pass: [],
+    play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], pass: [], bank: [],
     'choose-color': ['color'], 'choose-target': ['target', 'uno'],
     challenge: [], accept: [], uno: [], catch: ['target'],
   };

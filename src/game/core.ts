@@ -1,4 +1,5 @@
 import type { Card, CardFace, Color, GameLog, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
+import { FORGE_HAND_LIMIT, FORGE_TOOLS, FORGE_VARIANTS, isForgeMode } from './forge-rules.ts';
 
 export const CLASSIC_COLORS: Color[] = ['red', 'yellow', 'green', 'blue'];
 export const DARK_COLORS: Color[] = ['pink', 'teal', 'orange', 'purple'];
@@ -160,7 +161,7 @@ export function serializeGame(state: GameState): string { return JSON.stringify(
 export function deserializeGame(text: string): GameState {
   if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Tệp lưu không hợp lệ hoặc quá lớn.');
   const s = JSON.parse(text) as GameState;
-  if (!s || s.version !== 1 || !['classic', 'custom', 'express', 'all-wild', 'flip', 'no-mercy', 'flex'].includes(s.mode) || !Array.isArray(s.players) || s.players.length < 2 || s.players.length > 10) throw new Error('Ván lưu không đúng định dạng.');
+  if (!s || s.version !== 1 || (!['classic', 'custom', 'express', 'all-wild', 'flip', 'no-mercy', 'flex'].includes(s.mode) && !isForgeMode(s.mode)) || !Array.isArray(s.players) || s.players.length < 2 || s.players.length > 10) throw new Error('Ván lưu không đúng định dạng.');
   const integer = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
   const seat = (value: unknown) => integer(value) && (value as number) < s.players.length;
   if (!Array.isArray(s.deck) || !Array.isArray(s.discard) || !s.discard.length || !Array.isArray(s.removed) || !s.players.every(p => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.length <= 100 && typeof p.unoDeclared === 'boolean' && Array.isArray(p.hand) && (p.eliminated === undefined || typeof p.eliminated === 'boolean') && (p.power === undefined || typeof p.power === 'boolean'))) throw new Error('Dữ liệu bài bị lỗi.');
@@ -179,6 +180,13 @@ export function deserializeGame(text: string): GameState {
   if (!(s.mode === 'flip' && s.side === 'dark' ? DARK_COLORS : CLASSIC_COLORS).includes(s.activeColor)) throw new Error('Màu hiện tại không hợp lệ.');
   if (!s.custom || typeof s.custom !== 'object' || (s.custom.sevenZero !== undefined && typeof s.custom.sevenZero !== 'boolean') || (s.mode !== 'custom' && s.custom.sevenZero)) throw new Error('Luật tùy chỉnh không hợp lệ.');
   const validStatsArray = (value: unknown) => Array.isArray(value) && value.length === s.players.length && value.every(integer);
+  if(isForgeMode(s.mode)){
+    const forge=s.forge;
+    if(!forge||!integer(forge.heat)||forge.heat>=FORGE_VARIANTS[s.mode].limit||!validStatsArray(forge.shards)||
+      s.players.length>4||s.players.some(player=>player.hand.length>FORGE_HAND_LIMIT)||!['turn','round-over','stalled'].includes(s.phase)){
+      throw new Error('Dữ liệu lò rèn không hợp lệ.');
+    }
+  }
   if (!s.stats || !integer(s.stats.turns) || !integer(s.stats.reshuffles) || ![s.stats.played, s.stats.drawn, s.stats.challenges, s.stats.catches, s.scores].every(validStatsArray) || !integer(s.roundScore) || !Array.isArray(s.logs) || s.logs.length > 100 || !s.logs.every(log => log && integer(log.id) && typeof log.kind === 'string' && typeof log.text === 'string' && log.text.length <= 2000 && (log.player === undefined || seat(log.player)) && (log.card === undefined || validFace(log.card))) || !['turn', 'drawn', 'choose-color', 'choose-target', 'challenge', 'round-over', 'stalled'].includes(s.phase)) throw new Error('Ván lưu thiếu dữ liệu hoặc thống kê bị lỗi.');
   if (s.winner !== null && !seat(s.winner) || (s.phase === 'round-over') !== (s.winner !== null)) throw new Error('Kết quả vòng không hợp lệ.');
   if (s.phase === 'drawn' ? typeof s.drawnCardId !== 'string' || !s.players[s.current].hand.some(c => c.id === s.drawnCardId) : s.drawnCardId !== null) throw new Error('Lá vừa rút không hợp lệ.');
@@ -239,6 +247,8 @@ function validateDeckDistribution(mode: GameMode, cards: Card[]): void {
       for (const kind of ['draw2', 'skip', 'reverse', 'flex-draw2', 'flex-skip', 'flex-reverse']) add(expected, { color, kind }, 1);
     });
     for (const kind of ['flex-target2', 'flex-wild4', 'flex-all2', 'wild-flip']) add(expected, { color: 'wild', kind }, 4);
+  } else if (isForgeMode(mode)) {
+    for(const tool of FORGE_TOOLS)add(expected,{kind:tool.kind,color:tool.color},tool.count);
   } else if (mode === 'flip') {
     for (const [side, palette] of [[expected, CLASSIC_COLORS], [dark, DARK_COLORS]] as [CardFace[], Color[]][]) {
       const isDark = side === dark;
