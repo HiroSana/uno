@@ -1,0 +1,183 @@
+.action-sparks {
+  position: fixed;
+  z-index: 100;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.action-sparks .cinematic-burst {
+  width: min(40vw, 164px);
+}
+
+.room-intro,
+.result-emblem {
+  position: relative;
+}
+
+.room-intro .cinematic-burst {
+  left: min(28%, 145px);
+  top: 72%;
+  width: min(54vw, 320px);
+}
+
+.result-emblem .cinematic-burst {
+  width: min(60vw, 400px);
+}
+
+.pending-caption {
+  color: #ffe6a9;
+  background: #3b291d;
+  border: 1px solid #e5aa60;
+  border-radius: 6px;
+  padding: 3px 5px;
+  white-space: nowrap;
+}
+
+.hand-card.card-in-flight {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.drawing-card {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+
+.card-landing.launched-card {
+  --launch-x: var(--flight-x);
+  --launch-y: var(--flight-y);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lobby-hero .hero-copy,
+  .room-intro {
+    animation: flare-entrance 540ms cubic-bezier(.18,.66,.27,1) both;
+  }
+
+  .hero-art > .hero-card {
+    animation: card-ignition 550ms ease-out both;
+  }
+
+  .hero-art > .hero-card-red { animation-delay: 45ms; }
+  .hero-art > .hero-card-yellow { animation-delay: 90ms; }
+  .hero-art > .hero-card-wild { animation-delay: 135ms; }
+
+  .room-people,
+  .room-invite,
+  .room-seat,
+  .modal-panel {
+    animation: flare-entrance 340ms cubic-bezier(.14,.67,.29,1) both;
+  }
+
+  .room-invite { animation-delay: 70ms; }
+  .room-seat:nth-child(2) { animation-delay: 45ms; }
+  .room-seat:nth-child(3) { animation-delay: 90ms; }
+  .room-seat:nth-child(4) { animation-delay: 135ms; }
+
+  .ready-label {
+    animation: ready-resolve 400ms ease-out both;
+  }
+
+  .lobby-ready .room-start .primary:not(:disabled) {
+    animation: button-fuse 720ms ease-out 2;
+  }
+
+  .selection-card > .playing-card,
+  .result-emblem > svg {
+    animation: card-reveal 490ms cubic-bezier(.12,.73,.27,1.13) both;
+  }
+
+  .color-options button.selected,
+  .target-options button.selected,
+  .flex-toggle button.active,
+  .uno-button.armed {
+    animation: ready-resolve 340ms ease-out both;
+  }
+
+  .app button:not(:disabled):active:not(.hand-card) {
+    scale: .97;
+  }
+
+  .draw-windup .drawing-card {
+    animation: deck-charge 680ms cubic-bezier(.22,.76,.34,1) infinite alternate;
+  }
+
+  .draw-windup:not(.available):disabled {
+    opacity: 1;
+  }
+
+  .launched-card.card-landing {
+    animation-name: launch-across-table;
+    animation-duration: 330ms;
+  }
+
+  .launched-card.card-landing.heavy-impact {
+    animation-duration: 400ms;
+  }
+
+  .opponent.current .opponent-info {
+    animation: turn-relay 500ms ease-out both;
+  }
+
+  .hand-zone.active-hand .your-avatar {
+    animation: ready-resolve 450ms ease-out both;
+  }
+}
+
+.reduced-motion .drawing-card {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawing-card {
+    display: none;
+  }
+}
+
+@keyframes flare-entrance {
+  from { opacity: .35; translate: 0 12px; filter: brightness(1.45); }
+  to { opacity: 1; translate: 0 0; filter: none; }
+}
+
+@keyframes card-ignition {
+  0% { opacity: .08; filter: brightness(2); scale: .87; }
+  60% { opacity: 1; }
+  100% { opacity: 1; filter: none; scale: 1; }
+}
+
+@keyframes ready-resolve {
+  0% { filter: brightness(1.65); scale: .91; }
+  55% { scale: 1.08; }
+  100% { filter: none; scale: 1; }
+}
+
+@keyframes button-fuse {
+  from { box-shadow: 0 0 0 0 #ffd05aa0; }
+  to { box-shadow: 0 0 0 11px #ffd05a00; }
+}
+
+@keyframes card-reveal {
+  from { opacity: .3; translate: 0 16px; rotate: -12deg; scale: .76; filter: brightness(1.8); }
+  to { opacity: 1; translate: 0 0; rotate: 0deg; scale: 1; filter: none; }
+}
+
+@keyframes deck-charge {
+  from { translate: 0 2px; rotate: 0deg; opacity: .35; }
+  to { translate: 0 -17px; rotate: -9deg; opacity: .95; filter: drop-shadow(0 0 11px #f2c55e9e); }
+}
+
+@keyframes launch-across-table {
+  0% { opacity: .9; transform: translate(var(--launch-x), var(--launch-y)) rotate(-17deg) scale(.85); }
+  30% { opacity: 1; }
+  49% { transform: translateY(3px) rotate(2deg) scale(1.07,.91); filter: brightness(1.22); }
+  68% { transform: translateY(-4px) rotate(-3deg) scale(.985,1.035); }
+  100% { transform: none; filter: none; }
+}
+
+@keyframes turn-relay {
+  from { box-shadow: 0 0 0 7px #f5d78254; filter: brightness(1.3); }
+  to { box-shadow: 0 0 0 0 #f5d78200; filter: none; }
+}

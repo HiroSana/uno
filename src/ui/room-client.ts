@@ -30,6 +30,7 @@ export class RoomClient {
   private pending:PendingRequest|null=null;
   private flushing:Promise<RoomSnapshot>|null=null;
   private polling:Promise<RoomSnapshot>|null=null;
+  get hasPendingMutation():boolean {return this.pending!==null;}
   constructor(credentials:Credentials){
     this.credentials=credentials;
     try{sessionStorage.setItem(CREDENTIAL_KEY,JSON.stringify(credentials));const p=JSON.parse(sessionStorage.getItem(PENDING_KEY)||'null');if(p?.path?.startsWith(`/api/rooms/${credentials.code}/`))this.pending=p;}catch{}

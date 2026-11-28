@@ -33,11 +33,11 @@ export function TurnBanner({ view, online, busy, completed }: {
   );
 }
 
-export function DrawPile({ view, busy, draw }: { view: PlayerView; busy: boolean; draw: () => void }) {
+export function DrawPile({ view, busy, drawing, draw }: { view: PlayerView; busy: boolean; drawing: boolean; draw: () => void }) {
   const required = view.canDraw && view.playableIds.length === 0;
   return (
     <button
-      className={`draw-pile ${view.canDraw ? 'available' : ''} ${required ? 'draw-required' : ''}`}
+      className={`draw-pile ${view.canDraw ? 'available' : ''} ${required ? 'draw-required' : ''} ${drawing?'draw-windup':''}`}
       onClick={draw}
       disabled={!view.canDraw || busy}
       aria-label={`${required ? 'Rút bài để tiếp tục' : 'Rút bài'} · chồng còn ${view.deckCount} lá`}
@@ -45,6 +45,7 @@ export function DrawPile({ view, busy, draw }: { view: PlayerView; busy: boolean
       <span className="pile-layer layer-two" />
       <span className="pile-layer layer-one" />
       <CardArt back={!view.drawBack} face={view.drawBack} />
+      {drawing&&<span className="drawing-card" aria-hidden="true"><CardArt back/></span>}
       {required && <span className="draw-prompt" aria-hidden="true"><Icon name="chevron" size={16} /> Rút bài</span>}
       <span className="pile-caption">CHỒNG RÚT <b>{view.deckCount}</b></span>
     </button>

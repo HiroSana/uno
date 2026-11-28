@@ -1,11 +1,19 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { CardFace, PlayerView } from '../game/types.ts';
+import type { CSSProperties } from 'react';
+import type { Card, CardFace, PlayerView } from '../game/types.ts';
 import { CardArt, COLORS } from './Card.tsx';
 import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 import { sound } from './sound.ts';
 
 type Combo = { base:number; added:number; total:number } | { discarded:number };
+export type CardPreview = {
+  card: Card;
+  previousFace: CardFace;
+  revision: number;
+  x: number;
+  y: number;
+};
 type Impact = {
   logId:number;
   cardId:string;
@@ -14,30 +22,44 @@ type Impact = {
   previousFace:CardFace;
   power:number;
   tint:string;
+  preview?:CardPreview;
   combo?:Combo;
 };
 
-export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
+function previewPower(card:Card):number {
+  if(card.face.kind==='number')return 2;
+  const penalty=Number(card.face.kind.match(/(?:draw|wild)(\d+)$/)?.[1]);
+  return penalty>=6?penalty:5;
+}
+
+export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}:{
   view:PlayerView;
   game:object|string|null;
   round:number;
   soundEnabled:boolean;
   reducedMotion:boolean;
+  preview?:CardPreview;
 }) {
-  const prior=useRef<{view:PlayerView;game:typeof game;round:number}|null>(null);
+  const prior=useRef<{view:PlayerView;game:typeof game;round:number;preview?:CardPreview}|null>(null);
   const [impact,setImpact]=useState<Impact|null>(null);
 
   useLayoutEffect(()=>{
     const before=prior.current;
-    prior.current={view,game,round};
+    prior.current={view,game,round,preview};
     if(!before||before.game!==game||before.round!==round){
       setImpact(null);
       return;
     }
+    if(preview&&preview!==before.preview){
+      sound(previewPower(preview.card)>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
+    }
     const lastSeen=before.view.logs.at(-1)?.id??0;
     const newLogs=view.logs.filter(entry=>entry.id>lastSeen);
     const played=newLogs.reverse().find(entry=>entry.kind==='play');
-    if(!played)return;
+    if(!played){
+      if(before.preview&&!preview&&view.topCard.id!==before.preview.card.id)setImpact(null);
+      return;
+    }
 
     let combo:Combo|undefined;
     const pending=view.pending;
@@ -49,6 +71,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
     }
     const power=combo?('total' in combo?combo.total:Math.max(6,combo.discarded)):played.card?.kind==='number'?2:5;
     const stacked=combo&&'total' in combo&&combo.base>0;
+    const confirmedPreview=played.player===view.me&&before.preview?.card.id===view.topCard.id?before.preview:undefined;
     setImpact({
       logId:played.id,
       cardId:view.topCard.id,
@@ -57,25 +80,36 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
       previousFace:before.view.topCard.face,
       power,
       tint:power>=6?'#ff943e':COLORS[view.activeColor].hex,
+      preview:confirmedPreview,
       combo
     });
-    sound(stacked||power>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
-  },[view,game,round,soundEnabled,reducedMotion]);
+    if(!confirmedPreview)sound(stacked||power>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
+  },[view,game,round,soundEnabled,reducedMotion,preview]);
 
   const landing=impact?.cardId===view.topCard.id&&impact.side===view.side?impact:null;
-  const combo=landing?.combo;
+  const previous=prior.current;
+  const settling=previous?.game===game&&previous.round===round&&previous.preview?.card.id===view.topCard.id
+    ?previous.preview:undefined;
+  const flight=preview??landing?.preview??settling;
+  const face=preview?.card.face??view.topCard.face;
+  const previousFace=flight?.previousFace??landing?.previousFace;
+  const power=flight?previewPower(flight.card):landing?.power??0;
+  const tint=flight?(power>=6?'#ff943e':COLORS[flight.card.face.color].hex):landing?.tint??'#ffbb66';
+  const flightKey=flight?`flight-${flight.revision}-${flight.card.id}`:landing?`play-${landing.logId}`:`idle-${view.topCard.id}-${view.side}`;
+  const combo=preview?undefined:landing?.combo;
   return (
     <div className="discard-pile">
       <span className="discard-shadow"/>
-      {landing&&<div className="discard-underlay" key={landing.logId} aria-hidden="true"><CardArt face={landing.previousFace}/></div>}
+      {previousFace&&<div className="discard-underlay" key={flightKey} aria-hidden="true"><CardArt face={previousFace}/></div>}
       <div
-        key={`${view.topCard.id}-${view.side}-${landing?.logId??'idle'}`}
-        className={`top-card-motion${landing?' card-landing':''}${landing?.fromHand?' from-hand':''}${landing&&landing.power>=6?' heavy-impact':''}`}
+        key={`card-${flightKey}`}
+        className={`top-card-motion${flight||landing?' card-landing':''}${flight||landing?.fromHand?' from-hand':''}${power>=6?' heavy-impact':''}${flight?' launched-card':''}`}
+        style={flight?{'--flight-x':`${flight.x}px`,'--flight-y':`${flight.y}px`} as CSSProperties:undefined}
       >
-        <CardArt face={view.topCard.face}/>
+        <CardArt face={face}/>
       </div>
-      {landing&&!reducedMotion&&<CinematicBurst key={`burst-${landing.logId}`} amount={landing.power} tint={landing.tint} delay={145}/>}
-      {landing&&<div className={`card-impact${combo?' has-combo':''}`} key={`impact-${landing.logId}`} aria-hidden="true">
+      {power>0&&!reducedMotion&&<CinematicBurst key={`burst-${flightKey}`} amount={power} tint={tint} delay={145}/>}
+      {power>0&&<div className={`card-impact${combo?' has-combo':''}`} key={`impact-${flightKey}`} aria-hidden="true">
         <span className="card-impact-ring"/>
         {combo&&<span className="card-combo">
           <Icon name="bolt" size={15}/>
@@ -86,7 +120,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion}:{
             : <strong>Bỏ thêm {combo.discarded} lá</strong>}
         </span>}
       </div>}
-      <span className="pile-caption">LÁ TRÊN BÀN</span>
+      <span className={`pile-caption${preview?' pending-caption':''}`}>{preview?'ĐANG XÁC NHẬN':'LÁ TRÊN BÀN'}</span>
     </div>
   );
 }

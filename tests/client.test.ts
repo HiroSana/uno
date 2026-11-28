@@ -45,6 +45,7 @@ function payload(call: Call) { return JSON.parse(String(call.init?.body)) as Rec
 
 test('Client shares one in-flight mutation with every concurrent poll', async () => mocked(async (client, calls, storage) => {
   const mutation = client.mutate('ready', { ready: true });
+  assert.equal(client.hasPendingMutation, true);
   const firstPoll = client.sync(), secondPoll = client.sync();
   assert.equal(firstPoll, secondPoll);
   assert.equal(calls.length, 1, 'A poll must reuse the pending mutation promise, not send a second flush');
@@ -52,6 +53,7 @@ test('Client shares one in-flight mutation with every concurrent poll', async ()
   const snapshots = await Promise.all([mutation, firstPoll, secondPoll]);
   assert.ok(snapshots.every(snapshot => snapshot.version === 2));
   assert.equal(storage.getItem(PENDING), null);
+  assert.equal(client.hasPendingMutation, false);
 }));
 
 test('Late old poll cannot downgrade snapshot A or clear pending mutation B; retry keeps its actionId', async () => mocked(async (client, calls, storage) => {
@@ -97,6 +99,7 @@ test('Transient server failures retain the exact request; definitive stale error
   const sent = payload(calls[0]);
   calls[0].resolve(new Response(JSON.stringify({ error: 'temporarily unavailable', code: 'DATABASE_UNAVAILABLE' }), { status: 503 }));
   await rejected; assert.ok(storage.getItem(PENDING));
+  assert.equal(client.hasPendingMutation, true);
   const retry = client.sync(); assert.deepEqual(payload(calls[1]), sent);
   client.snapshot = room(5); // A newer authoritative response was already accepted by the UI.
   const stale = assert.rejects(retry, (error: unknown) => error instanceof RoomError && error.room?.version === 5);
