@@ -11,7 +11,7 @@ function room(version: number): RoomSnapshot {
   const view = classicAdapter.view(classicAdapter.create({ seed: 'client-race-test', players: ['A', 'B'] }), 0);
   view.revision = version;
   return {
-    code: CODE, mode: 'classic', status: 'playing', version, round: 1, minPlayers: 2, maxPlayers: 10,
+    code: CODE, mode: 'classic', status: 'playing', version, round: 1, minPlayers: 2, maxPlayers: 4,
     hostId: 'p0', members: [{ id: 'p0', name: 'A', seat: 0, ready: true }, { id: 'p1', name: 'B', seat: 1, ready: true }],
     me: { id: 'p0', seat: 0, isHost: true }, view, createdAt: 1, updatedAt: version,
   };
@@ -81,7 +81,9 @@ test('An old GET finishing after a successful newer move cannot regress the revi
   assert.equal(payload(calls[1]).expectedRevision, 4);
   assert.equal('player' in (payload(calls[1]).action as Record<string, unknown>), false);
   reply(calls[1], 5); await move;
-  reply(calls[0], 4); await oldPoll;
+  assert.equal(calls[0].path, `/api/rooms/${CODE}?since=4`);
+  calls[0].resolve(new Response(null, { status: 204 }));
+  assert.equal((await oldPoll).version, 5);
   assert.equal(client.snapshot!.view!.revision, 5);
   const nextMove = client.act({ type: 'pass', player: 0 });
   assert.equal(payload(calls[2]).expectedRevision, 5);

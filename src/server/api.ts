@@ -232,7 +232,12 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       if (route === 'join' && request.method === 'POST') return await enroll(await bodyOf(request), code);
       const tokenHash = await credential(request);
       if ((!route && request.method === 'GET') || (route === 'reconnect' && request.method === 'POST')) {
-        const room = await load(code); return json({ room: snapshot(room, memberFor(room, tokenHash)) });
+        const room = await load(code);
+        const member = memberFor(room, tokenHash);
+        if (request.method === 'GET' && url.searchParams.get('since') === String(room.version)) {
+          return new Response(null, { status: 204, headers: JSON_HEADERS });
+        }
+        return json({ room: snapshot(room, member) });
       }
       if (['ready', 'start', 'action', 'rematch'].includes(route) && request.method === 'POST') return await mutate(code, route, await bodyOf(request), tokenHash);
       fail(405, 'METHOD_NOT_ALLOWED', 'Phương thức HTTP không phù hợp với thao tác này.');

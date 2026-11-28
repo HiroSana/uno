@@ -14,10 +14,13 @@ export class RoomError extends Error {
   status?:number;
   constructor(message:string,room?:RoomSnapshot,code?:string,status?:number){super(message);this.room=room;this.code=code;this.status=status;}
 }
-async function request(path:string,token?:string,body?:Record<string,unknown>):Promise<{room:RoomSnapshot;token?:string;duplicate?:boolean}>{
-  const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',headers:{...(body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})});
+interface RoomResponse {room:RoomSnapshot;token?:string;duplicate?:boolean;}
+async function request(path:string,token?:string,body?:Record<string,unknown>,knownRoom?:RoomSnapshot):Promise<RoomResponse>{
+  const response=await fetch(path,{method:body?'POST':'GET',cache:'no-store',signal:AbortSignal.timeout?.(12_000),headers:{...(body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  if(response.status===204&&knownRoom)return {room:knownRoom};
   const data=await response.json().catch(()=>({error:'Máy chủ chưa trả về dữ liệu hợp lệ.'}));
   if(!response.ok)throw new RoomError(data.error||'Không thực hiện được thao tác.',data.room,data.code,response.status);
+  if(!data.room)throw new RoomError('Máy chủ chưa trả về trạng thái phòng.');
   return data;
 }
 /** Browser keeps only its opaque seat token and its permitted view; never the full game. */
@@ -42,7 +45,7 @@ export class RoomClient {
   private rememberPending(value:PendingRequest|null){this.pending=value;try{value?sessionStorage.setItem(PENDING_KEY,JSON.stringify(value)):sessionStorage.removeItem(PENDING_KEY);}catch{}}
   private acceptSnapshot(room:RoomSnapshot):RoomSnapshot {
     if(room.code!==this.credentials.code)throw new RoomError('Máy chủ trả về sai phòng. Hãy kết nối lại.');
-    if(!this.snapshot||room.version>=this.snapshot.version)this.snapshot=room;
+    if(!this.snapshot||room.version>this.snapshot.version)this.snapshot=room;
     return this.snapshot;
   }
   private flush():Promise<RoomSnapshot>{
@@ -74,7 +77,9 @@ export class RoomClient {
     let operation!:Promise<RoomSnapshot>;
     operation=(async()=>{
       try{
-        const data=await request(`/api/rooms/${this.credentials.code}`,this.credentials.token);
+        const knownRoom=this.snapshot;
+        const query=knownRoom?`?since=${knownRoom.version}`:'';
+        const data=await request(`/api/rooms/${this.credentials.code}${query}`,this.credentials.token,undefined,knownRoom??undefined);
         return this.acceptSnapshot(data.room);
       }finally{if(this.polling===operation)this.polling=null;}
     })();

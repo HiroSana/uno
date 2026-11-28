@@ -7,6 +7,7 @@ import { RoomClient, RoomError } from './ui/room-client.ts';
 import type { RoomSnapshot } from './server/types.ts';
 import { sound, unlockSound } from './ui/sound.ts';
 import { DiscardPile } from './ui/DiscardPile.tsx';
+import { DrawFeedback, DrawPile, StackAlert, TurnBanner } from './ui/TableFeedback.tsx';
 import { readHistory, readPreferences } from './ui/preferences.ts';
 import type { Preferences } from './ui/preferences.ts';
 import { PRESETS, PRESET_TIPS, getPreset } from './data/presets.ts';
@@ -87,10 +88,45 @@ export default function App(){
 
   useEffect(()=>{if(new URLSearchParams(location.search).get('room'))setModal('online');},[]);
   useEffect(()=>{
-    if(!remote.current||!room||!['room','game'].includes(screen))return;
-    const client=remote.current;let active=true;
-    async function poll(){try{const snapshot=await client.sync();if(active&&remote.current===client){setOnlineConnected(true);receiveRoom(snapshot);}}catch(error){if(active&&remote.current===client){setOnlineConnected(false);if(error instanceof RoomError&&error.room)receiveRoom(error.room);}}}
-    const timer=setInterval(()=>void poll(),1100);return()=>{active=false;clearInterval(timer);};
+    const client=remote.current;
+    if(!client||!room||!['room','game'].includes(screen))return;
+    let active=true, inFlight=false, failures=0, timer:ReturnType<typeof setTimeout>|undefined;
+    const isActive=()=>active&&remote.current===client;
+    const poll=async()=>{
+      if(!isActive()||document.hidden||inFlight)return;
+      inFlight=true;
+      const started=performance.now();
+      try{
+        const snapshot=await client.sync();
+        if(isActive()){failures=0;setOnlineConnected(true);receiveRoom(snapshot);}
+      }catch(error){
+        if(isActive()){
+          if(error instanceof RoomError&&error.room){failures=0;setOnlineConnected(true);receiveRoom(error.room);}
+          else{failures++;setOnlineConnected(false);}
+        }
+      }finally{
+        inFlight=false;
+        if(isActive()&&!document.hidden){
+          const snapshot=client.snapshot;
+          const waiting=snapshot?.status==='playing'&&snapshot.view?.current!==snapshot.me.seat;
+          const interval=waiting?400:950;
+          const delay=failures?Math.min(4000,500*2**Math.min(failures,3)):Math.max(120,interval-(performance.now()-started));
+          timer=setTimeout(()=>void poll(),delay);
+        }
+      }
+    };
+    function wake(){clearTimeout(timer);void poll();}
+    window.addEventListener('online',wake);
+    window.addEventListener('focus',wake);
+    document.addEventListener('visibilitychange',wake);
+    wake();
+    return()=>{
+      active=false;
+      clearTimeout(timer);
+      window.removeEventListener('online',wake);
+      window.removeEventListener('focus',wake);
+      document.removeEventListener('visibilitychange',wake);
+    };
   },[room?.code,screen]);
 
   useEffect(()=>{try{localStorage.setItem('boardgems.preferences.v1',JSON.stringify(preferences));}catch{}},[preferences]);
@@ -119,10 +155,10 @@ export default function App(){
       if(e.key.toLowerCase()==='u'){e.preventDefault();callUno();}
     };
     document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);
-  },[view,screen,modal,selected,completed,reveal,unoArmed]);
+  },[view,screen,modal,selected,completed,reveal,unoArmed,onlineBusy,isOnline]);
 
   function receiveRoom(next:RoomSnapshot){
-    const old=latestRoom.current;if(old&&old.code===next.code&&next.version<old.version)return;
+    const old=latestRoom.current;if(old&&old.code===next.code&&next.version<=old.version)return;
     latestRoom.current=next;setRoom(next);
     if(next.view&&(!old?.view||next.view.revision!==old.view.revision||next.round!==old.round)){setView(next.view);}
     if(old?.status!==next.status){if(next.status==='lobby')setScreen('room');else if(next.view)setScreen('game');}
@@ -164,7 +200,7 @@ export default function App(){
     refresh();
   }
   function chooseCard(card:Card){
-    if(!view)return;
+    if(!view||isOnline&&onlineBusy)return;
     if(!view.playableIds.includes(card.id)){
       setToast(!isMyTurn?'Chờ đến lượt của bạn nhé.':view.phase==='challenge'?'Hãy nhận phạt hoặc thách thức lá Wild trước.':view.phase==='drawn'?(view.canPass?'Bạn chỉ được đánh chính lá vừa rút, hoặc giữ bài và qua lượt.':'Bạn phải đánh chính lá hợp lệ vừa rút.'):`Cần ghép ${COLORS[view.activeColor]?.name.toLowerCase()}, số hoặc biểu tượng của lá trên bàn.`);return;
     }
@@ -203,19 +239,19 @@ export default function App(){
       <footer className="site-footer"><span>world of boardgems <span className="footer-star">✦</span> Tụ lại. Chơi thôi.</span><span>Bản chuyển thể độc lập · Nguồn luật Mattel</span><button onClick={()=>setModal('settings')}>Âm thanh & hiển thị</button></footer>
     </>:view&&<>
       <header className="game-header"><Brand small onClick={()=>setModal('pause')}/><div className="game-title"><span>{currentPreset.name}{view.mode==='flip'?<small>{view.side==='light'?'Mặt sáng':'Mặt tối'}</small>:null}</span><span className="game-round">{isOnline?`Phòng ${room!.code} · `:''}Ván {String(round).padStart(2,'0')}{goal?` · Đích ${goal} điểm`:' · Một ván nhanh'}</span></div><div className="game-toolbar"><button className="icon-button" aria-label={preferences.sound?'Tắt âm thanh':'Bật âm thanh'} onClick={()=>setPreferences(p=>({...p,sound:!p.sound}))}><Icon name={preferences.sound?'volume':'mute'}/></button><button className="icon-button" aria-label="Xem luật ván" onClick={()=>showRules(view.mode)}><Icon name="book"/></button><button className="icon-button" aria-label="Cài đặt" onClick={()=>setModal('settings')}><Icon name="settings"/></button><button className="icon-button" aria-label="Tạm dừng" onClick={()=>setModal('pause')}><Icon name="exit"/></button></div></header>
-      {isOnline&&!onlineConnected&&<div className="network-banner"><Icon name="refresh" size={17}/> Đang kết nối lại. Ghế và bài của bạn được giữ nguyên.</div>}<main className="game-layout"><div className="table-column"><div className={`turn-banner ${isMyTurn?'your-turn':''}`} role="status" aria-live="polite"><span className="turn-indicator"/><strong>{completed?'Ván đã kết thúc':isMyTurn?'Đến lượt bạn':`${view.players[view.current].name} ${isOnline?'đang đi lượt':'đang nghĩ'}`}</strong><span>{completed?'Thêm một ván nữa nhé?':isMyTurn?view.notice:'Chuẩn bị lá bài tiếp theo của bạn.'}</span></div>
+      {isOnline&&!onlineConnected&&<div className="network-banner"><Icon name="refresh" size={17}/> Đang kết nối lại. Ghế và bài của bạn được giữ nguyên.</div>}<main className="game-layout"><div className="table-column"><TurnBanner view={view} online={isOnline} busy={isOnline&&onlineBusy} completed={completed}/>
         <section className={`game-table ${view.side==='dark'?'dark-side':''} seats-${view.players.length}`} aria-label="Bàn chơi UNO"><div className="table-grain"/><div className="table-ring"/><div className="table-wordmark">world of<br/><b>boardgems</b></div><div className="opponents">{view.players.map((p,index)=>index===view.me?null:<div key={p.id} className={`opponent opponent-${(index-view.me+view.players.length)%view.players.length} ${view.current===index?'current':''} ${p.eliminated?'eliminated':''}`} style={{'--avatar-color':BOT_COLORS[index%BOT_COLORS.length]} as CSSProperties}><div className="opponent-info"><span className="avatar bot-avatar">{BOT_GLYPHS[index%BOT_GLYPHS.length]}</span><div><strong>{p.name}</strong><span>{p.eliminated?'Đã bị loại':`${p.count} lá bài`}{p.count===1&&<b className="uno-label">{p.unoDeclared?'UNO!':'Quên UNO?'}</b>}{p.power!==undefined&&<b className={`power-indicator ${p.power?'':'red-power'}`}>{p.power?'✦':'◇'}</b>}</span></div>{view.current===index&&<span className="thinking-dots"><i/><i/><i/></span>}</div><div className={`opponent-cards ${p.visibleBacks?'visible-backs':''}`} aria-label={p.visibleBacks?`Mặt ngược công khai của ${p.name}`:`${p.count} lá úp`}>{(p.visibleBacks?p.visibleBacks.slice(0,12):Array.from({length:Math.min(p.count,7)},()=>undefined)).map((face,j)=><div key={j} style={{'--j':j,'--count':Math.min(p.count,p.visibleBacks?12:7)} as CSSProperties}><CardArt face={face} back={!face} small/></div>)}{p.count>(p.visibleBacks?12:7)&&<span className="extra-cards">+{p.count-(p.visibleBacks?12:7)}</span>}</div>{p.visibleBacks&&p.visibleBacks.length>12&&<details className="all-backs"><summary>Xem {p.count} mặt ngược</summary><div>{p.visibleBacks.map((face,j)=><CardArt key={j} face={face} small/>)}</div></details>}</div>)}</div>
-          <div className="center-board"><div className="direction-track"><span>{view.direction===1?'↻':'↺'}</span><small>{view.direction===1?'Thuận chiều':'Ngược chiều'}</small></div><button className={`draw-pile ${view.canDraw?'available':''}`} onClick={()=>{if(view.canDraw)act({type:'draw',player:view.me});else setToast('Chồng rút sẽ mở khi bạn có thể rút bài.');}} aria-label={`Rút bài · chồng còn ${view.deckCount} lá`}><span className="pile-layer layer-two"/><span className="pile-layer layer-one"/><CardArt back={!view.drawBack} face={view.drawBack}/><span className="pile-caption">CHỒNG RÚT <b>{view.deckCount}</b></span></button><DiscardPile view={view} game={room?.code??session.current} round={round} soundEnabled={preferences.sound} reducedMotion={preferences.reducedMotion}/><div className="color-indicator" style={{'--active-color':view.colors.length?COLORS[view.activeColor].hex:'#b49cf0'} as CSSProperties}><span>{view.colors.length?COLORS[view.activeColor].symbol:'✦'}</span><div><small>{view.colors.length?'MÀU HIỆN TẠI':'TẤT CẢ LÀ WILD'}</small><strong>{view.colors.length?COLORS[view.activeColor].name:'Tự do đánh bài'}</strong></div></div></div>
+          <div className="center-board"><div className="direction-track"><span>{view.direction===1?'↻':'↺'}</span><small>{view.direction===1?'Thuận chiều':'Ngược chiều'}</small></div><DrawPile view={view} busy={isOnline&&onlineBusy} draw={()=>act({type:'draw',player:view.me})}/><DrawFeedback key={`${room?.code??session.current?.config.seed}:${round}`} view={view}/><DiscardPile view={view} game={room?.code??session.current} round={round} soundEnabled={preferences.sound} reducedMotion={preferences.reducedMotion}/><div className="color-indicator" style={{'--active-color':view.colors.length?COLORS[view.activeColor].hex:'#b49cf0'} as CSSProperties}><span>{view.colors.length?COLORS[view.activeColor].symbol:'✦'}</span><div><small>{view.colors.length?'MÀU HIỆN TẠI':'TẤT CẢ LÀ WILD'}</small><strong>{view.colors.length?COLORS[view.activeColor].name:'Tự do đánh bài'}</strong></div></div></div>
           <div className="table-event" key={view.logs.at(-1)?.id} aria-live="polite"><Icon name={view.logs.at(-1)?.kind==='uno'?'bolt':'cards'} size={15}/><span>{view.logs.at(-1)?.text||'Sẵn sàng bắt đầu.'}</span></div>
         </section>
         <section className={`hand-zone ${isMyTurn?'active-hand':''}`} aria-label="Bài trên tay bạn"><div className="hand-heading"><div className="you-label"><span className="avatar your-avatar">◇</span><div><strong>Bạn <span>{view.hand.length} lá</span>{view.players[view.me].power!==undefined&&<b className={`power-indicator ${view.players[view.me].power?'':'red-power'}`}>{view.players[view.me].power?'Power xanh':'Power đỏ'}</b>}</strong><small>{view.players[view.me].unoDeclared&&view.hand.length===1?'Đã hô UNO!':view.phase==='drawn'&&isMyTurn?'Chỉ lá vừa rút có thể đánh.':isMyTurn?`${view.playableIds.length} lá có thể đánh`:'Một nước đi hay đang chờ bạn.'}</small></div></div><div className="hand-tools">{view.hand.some(c=>c.back)&&<button className="text-button" onClick={()=>setModal('backs')}><Icon name="eye" size={16}/>Mặt còn lại</button>}<button className={`text-button ${sortHand?'active':''}`} onClick={()=>setSortHand(!sortHand)}><Icon name="list" size={16}/>{sortHand?'Theo màu':'Sắp xếp'}</button><button className="text-button mobile-log-button" onClick={()=>setShowLog(!showLog)}><Icon name="clock" size={16}/>Nhật ký</button></div></div>
           {view.players[view.me].eliminated&&<div className="pending-stack-banner"><Icon name="eye" size={18}/><span>Bạn đã bị loại vì có từ 25 lá. Bàn vẫn tiếp tục; bạn có thể xem các đối thủ đấu đến cuối ván.</span></div>}
-          {view.pending?.kind==='stack'&&<div className="pending-stack-banner"><Icon name="bolt" size={18}/><span>Đang cộng dồn <strong>+{view.pending.amount}</strong>. {isMyTurn?`Đánh lá phạt ít nhất +${view.pending.lastAmount}, hoặc nhận phạt.`:`${view.players[view.current].name} cần phản hồi.`}</span></div>}
-          {view.canChallenge&&<div className="decision-banner"><div><Icon name="shield" size={21}/><span><strong>Bạn nhận {view.pending?.amount?`+${view.pending.amount}`:'một hình phạt Wild'}.</strong> Nghi ngờ đối thủ còn bài cùng màu trước đó?</span></div><div><button className="button outline" onClick={()=>act({type:'challenge',player:view.me})}>Thách thức</button><button className="button primary" onClick={()=>act({type:'accept',player:view.me})}>Nhận phạt</button></div></div>}
+          <StackAlert view={view}/>
+          {view.canChallenge&&<div className="decision-banner"><div><Icon name="shield" size={21}/><span><strong>Bạn nhận {view.pending?.amount?`+${view.pending.amount}`:'một hình phạt Wild'}.</strong> Nghi ngờ đối thủ còn bài cùng màu trước đó?</span></div><div><button className="button outline" disabled={isOnline&&onlineBusy} onClick={()=>act({type:'challenge',player:view.me})}>Thách thức</button><button className="button primary" disabled={isOnline&&onlineBusy} onClick={()=>act({type:'accept',player:view.me})}>Nhận phạt</button></div></div>}
           {view.phase==='choose-color'&&isMyTurn&&<div className="opening-choice"><strong>Chọn màu để tiếp tục</strong><div className="inline-colors">{view.colors.map(c=><button key={c} style={{background:COLORS[c].hex}} onClick={()=>act({type:'choose-color',player:view.me,color:c})} aria-label={`Chọn ${COLORS[c].name}`}>{COLORS[c].symbol}<span>{COLORS[c].name}</span></button>)}</div></div>}
           {view.phase==='choose-target'&&isMyTurn&&<div className="opening-choice"><strong>Chọn người đổi bài</strong><div className="inline-targets">{view.players.map((p,i)=>i!==view.me&&!p.eliminated?<button className="button outline" key={p.id} onClick={()=>act({type:'choose-target',player:view.me,target:i,uno:unoArmed})}>{p.name} · {p.count} lá</button>:null)}</div></div>}
           <div className="hand-scroller" key={view.side}>{hand.map((card,i)=><button key={card.id} className={`hand-card ${view.playableIds.includes(card.id)?'playable':'unplayable'} ${view.drawnCardId===card.id?'just-drawn':''}`} style={{'--card-index':i} as CSSProperties} onClick={()=>chooseCard(card)} aria-label={`${faceLabel(card.face)}${view.drawnCardId===card.id?' · Vừa rút':''}${view.playableIds.includes(card.id)?' · Có thể đánh':' · Chưa thể đánh'}`} title={faceLabel(card.face)}><CardArt face={card.face}/>{view.drawnCardId===card.id&&<span className="drawn-badge">VỪA RÚT</span>}{view.playableIds.includes(card.id)&&<span className="playable-dot"/>}</button>)}</div>
-          <div className="hand-actions"><div className="action-hint"><span>{view.hand.length>8?'Vuốt ngang để xem tất cả lá bài.':'Chọn một lá sáng viền để đánh.'}</span><small>Phím D: rút bài · U: hô UNO</small></div><div className="primary-actions">{view.catchable.map(target=><button className="button catch-button" key={target} onClick={()=>act({type:'catch',player:view.me,target})}><Icon name="eye" size={18}/> Bắt UNO · {view.players[target].name}</button>)}{view.canPass&&<button className="button outline" onClick={()=>act({type:'pass',player:view.me})}>Giữ bài, qua lượt</button>}{view.canAccept&&!view.canChallenge&&<button className="button outline" onClick={()=>act({type:'accept',player:view.me})}>Nhận phạt {view.pending?.amount?`+${view.pending.amount}`:''}</button>}<button className="button draw-button" disabled={!view.canDraw} onClick={()=>act({type:'draw',player:view.me})}><Icon name="cards" size={19}/> Rút bài</button><button className={`uno-button ${unoArmed||view.players[view.me].unoDeclared?'armed':''} ${view.canCallUno?'urgent':''}`} onClick={callUno} aria-pressed={unoArmed} aria-label={unoArmed?'Đã chuẩn bị hô UNO':'Hô UNO'}><b>UNO!</b><span>{unoArmed?'ĐÃ SẴN SÀNG':view.canCallUno?'HÔ NGAY':'CÒN MỘT LÁ'}</span></button></div></div>
+          <div className="hand-actions"><div className="action-hint">{view.hand.length>8?<span>Vuốt ngang để xem tất cả lá bài.</span>:view.playableIds.length>0&&<span>Chọn một lá sáng viền để đánh.</span>}<small>Phím D: rút bài · U: hô UNO</small></div><div className="primary-actions">{view.catchable.map(target=><button className="button catch-button" key={target} onClick={()=>act({type:'catch',player:view.me,target})}><Icon name="eye" size={18}/> Bắt UNO · {view.players[target].name}</button>)}{view.canPass&&<button className="button outline" onClick={()=>act({type:'pass',player:view.me})}>Giữ bài, qua lượt</button>}{view.canAccept&&!view.canChallenge&&<button className={`button ${view.pending?.kind==='stack'?'stack-accept':'outline'}`} disabled={isOnline&&onlineBusy} onClick={()=>act({type:'accept',player:view.me})}><Icon name="bolt" size={18}/> Nhận phạt {view.pending?.amount?`+${view.pending.amount}`:''}</button>}<button className={`button draw-button ${view.canDraw&&!view.playableIds.length?'draw-required':''}`} disabled={!view.canDraw||isOnline&&onlineBusy} onClick={()=>act({type:'draw',player:view.me})}><Icon name="cards" size={19}/> Rút bài</button><button className={`uno-button ${unoArmed||view.players[view.me].unoDeclared?'armed':''} ${view.canCallUno?'urgent':''}`} onClick={callUno} aria-pressed={unoArmed} aria-label={unoArmed?'Đã chuẩn bị hô UNO':'Hô UNO'}><b>UNO!</b><span>{unoArmed?'ĐÃ SẴN SÀNG':view.canCallUno?'HÔ NGAY':'CÒN MỘT LÁ'}</span></button></div></div>
         </section>
       </div><aside className={`game-sidebar ${showLog?'mobile-visible':''}`}><div className="sidebar-section"><div className="sidebar-heading"><Icon name="cup" size={18}/><h3>Bảng điểm</h3><span>VÁN {round}</span></div><div className="score-list">{view.players.map((p,i)=><div key={p.id} className={i===view.me?'you-score':''}><span className="score-avatar" style={{color:BOT_COLORS[i%BOT_COLORS.length]}}>{BOT_GLYPHS[i%BOT_GLYPHS.length]}</span><strong>{p.name}</strong><b>{view.scores[i]}</b></div>)}</div>{goal>0&&<p className="sidebar-note">Người đầu tiên đạt {goal} điểm thắng trận.</p>}</div><div className="sidebar-section log-section"><div className="sidebar-heading"><Icon name="clock" size={18}/><h3>Trên bàn vừa có</h3></div><ol className="event-log" aria-label="Nhật ký công khai">{[...view.logs].reverse().slice(0,18).map((entry,i)=><li className={i===0?'latest':''} key={entry.id}><span className="log-marker">{entry.card?<span style={{background:COLORS[entry.card.color]?.hex}}/>:<Icon name={entry.kind==='win'?'cup':entry.kind==='uno'?'bolt':'cards'} size={14}/>}</span><div>{entry.text}<small>Lượt sự kiện {entry.id}</small></div></li>)}</ol></div><div className="sidebar-tip"><Icon name="spark" size={20}/><strong>Mẹo nhỏ, lợi thế lớn</strong><p>{PRESET_TIPS[view.mode]}</p><button className="text-button" onClick={()=>showRules(view.mode)}>Xem luật của ván</button></div><div className="autosave-note"><Icon name={isOnline?'shield':savedOk?'check':'info'} size={14}/>{isOnline?'Phòng được máy chủ giữ trạng thái':savedOk?'Ván được tự lưu trên thiết bị này':'Trình duyệt không cho phép lưu ván'}</div></aside></main>
     </>}

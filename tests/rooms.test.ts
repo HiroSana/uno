@@ -81,6 +81,15 @@ test('Rooms create independent credentials, enforce authorization and expose onl
       assert.equal(response.data.room!.me.seat, seat); assertPrivate(response.data.room!, s.tokens);
       assert.match(response.headers.get('cache-control')!, /no-store/);
     }
+    const handler = createApiHandler(s.store);
+    const currentUrl = `https://boardgems.test/api/rooms/${s.code}?since=${record.version}`;
+    const current = await handler(new Request(currentUrl, {
+      headers: { Authorization: `Bearer ${s.tokens[0]}` },
+    }));
+    assert.equal(current.status, 204);
+    assert.equal(await current.text(), '');
+    assert.equal((await handler(new Request(currentUrl))).status, 401);
+    assert.equal((await s.call(`/${s.code}?since=${record.version - 1}`, 'GET', undefined, s.tokens[0])).status, 200);
     const connected = await s.call(`/${s.code}/reconnect`, 'POST', {}, s.tokens[1]);
     assert.equal(connected.data.room!.me.id, record.members[1].id);
     assert.equal(connected.data.token, undefined);

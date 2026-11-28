@@ -161,3 +161,219 @@
 .reduced-motion .hand-card.playable > .playing-card {
   transform: none;
 }
+
+.turn-banner.your-turn {
+  border-color: #efcd75;
+  background: linear-gradient(105deg, #685224, #2e3027 72%);
+  box-shadow: inset 3px 0 #f2c55e;
+}
+
+.turn-banner.your-turn > strong {
+  color: #fff1c6;
+  animation: turn-arrives 410ms cubic-bezier(.2,.75,.3,1) both;
+}
+
+.turn-banner.your-turn > span:last-child {
+  color: #f5e5ba;
+}
+
+.turn-banner.turn-penalty {
+  border-color: #ed9e75;
+  background: linear-gradient(105deg, #66351f, #382722 72%);
+  box-shadow: inset 3px 0 #ed9e75;
+}
+
+.turn-banner.sending-move .turn-indicator {
+  background: #ffe2a1;
+  animation: move-in-flight 650ms ease-in-out infinite alternate;
+}
+
+.draw-pile.available:disabled {
+  filter: none;
+  transform: none;
+}
+
+.draw-pile.draw-required:not(:disabled) {
+  outline: 2px solid #ffe49d;
+  outline-offset: 5px;
+  isolation: isolate;
+}
+
+.draw-pile.draw-required:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border: 2px solid #ffe49d;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+  animation: deck-beacon 1.55s ease-out 3;
+}
+
+.draw-prompt {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  z-index: 10;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+  background: #ffe49d;
+  color: #342516;
+  font-size: .75rem;
+  font-weight: 750;
+}
+
+.draw-pile:disabled .draw-prompt {
+  display: none;
+}
+
+.draw-button.draw-required:not(:disabled) {
+  background: #ffe49d;
+  border-color: #ffe49d;
+  color: #322515;
+  box-shadow: 0 0 15px #f2c55e42;
+}
+
+.stack-alert {
+  gap: 12px;
+  background: #42291f;
+  color: #ffe3cf;
+}
+
+.stack-alert-mine {
+  border-color: #ea9872;
+  box-shadow: inset 3px 0 #ea9872;
+}
+
+.stack-total {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 65px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  background: #ffaf85;
+  color: #321b14;
+  font-size: 1.18rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  animation: stack-count-up 380ms cubic-bezier(.18,.78,.27,1.25) both;
+}
+
+.button.stack-accept:not(:disabled) {
+  background: #ffaf85;
+  color: #321b14;
+  border-color: #ffaf85;
+}
+
+.draw-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.draw-receipt {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+
+.draw-flying-card {
+  position: absolute;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  animation: card-flies-to-hand 580ms cubic-bezier(.3,.65,.45,1) calc(var(--flight-index) * 48ms) both;
+}
+
+.draw-receipt-count {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 16px);
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 6px 10px;
+  border: 1px solid #f5d786;
+  border-radius: 9px;
+  color: #fff1c6;
+  background: #382b1d;
+  box-shadow: 0 6px 20px #130d0c88;
+  font-size: .78rem;
+  animation: draw-receipt-show 1.6s ease-out both;
+}
+
+.draw-receipt-count strong {
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.draw-receipt-multiple .draw-receipt-count {
+  background: #5b2d20;
+  border-color: #ffad82;
+  color: #ffe0c8;
+}
+
+@keyframes turn-arrives {
+  from { opacity: .55; transform: translateX(-8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes move-in-flight {
+  from { opacity: .45; }
+  to { opacity: 1; }
+}
+
+@keyframes deck-beacon {
+  from { opacity: .9; transform: scale(.98); }
+  to { opacity: 0; transform: scale(1.2); }
+}
+
+@keyframes stack-count-up {
+  from { opacity: .7; transform: scale(.8) rotate(-7deg); }
+  65% { opacity: 1; transform: scale(1.09) rotate(2deg); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes card-flies-to-hand {
+  0% { opacity: 0; transform: scale(.92); }
+  15% { opacity: 1; }
+  75% { opacity: .92; }
+  100% { opacity: 0; transform: translate(67%, 100%) scale(.63) rotate(calc(-12deg + var(--flight-index) * 7deg)); }
+}
+
+@keyframes draw-receipt-show {
+  0% { opacity: 0; transform: translate(-50%, 7px) scale(.94); }
+  16%, 81% { opacity: 1; transform: translateX(-50%); }
+  100% { opacity: 0; transform: translate(-50%, -8px); }
+}
+
+.reduced-motion .draw-flying-card {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .turn-banner.your-turn > strong,
+  .turn-banner.sending-move .turn-indicator,
+  .draw-pile.draw-required:not(:disabled)::before,
+  .stack-total,
+  .draw-receipt-count {
+    animation: none;
+  }
+
+  .draw-flying-card {
+    display: none;
+  }
+}
