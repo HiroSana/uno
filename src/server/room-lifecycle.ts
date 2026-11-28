@@ -1,0 +1,153 @@
+import { applyAction, getPlayerView } from '../game/index.ts';
+import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts';
+import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
+import type { GameAction, GameState } from '../game/types.ts';
+import type { RoomMember, RoomRecord } from './types.ts';
+
+export const TURN_MS=10_000;
+export const ROOM_IDLE_MS=60_000;
+export const KICK_MS=30_000;
+const HEARTBEAT_MS=6_000;
+const OFFLINE_MS=12_000;
+
+function seenAt(room:RoomRecord, member:RoomMember):number {
+  return member.lastSeenAt??room.lastActivityAt??room.updatedAt;
+}
+
+function storeGame(room:RoomRecord, game:GameState):void {
+  room.game=game;
+  room.lastGameRevision=game.revision;
+  if(game.phase==='round-over'||game.phase==='stalled'){
+    room.status='finished';
+    delete room.turnDeadline;
+  }
+}
+
+function skipTimedTurn(game:GameState, announce=true):GameState {
+  const player=game.current;
+  let action:GameAction|undefined;
+  if(game.phase==='challenge'||game.pending?.kind==='stack')action={type:'accept',player};
+  else if(game.phase==='choose-color'){
+    const colors=getPlayerView(game,player).colors;
+    const color=colors.includes(game.activeColor)?game.activeColor:colors[0];
+    if(color)action={type:'choose-color',player,color};
+  }
+  // Resolve an already-imposed penalty or required color choice before advancing.
+  const resolved=action?applyAction(game,action):undefined;
+  if(resolved&&!resolved.error)game=resolved.state;
+  if(game.phase!=='round-over'&&game.phase!=='stalled'&&game.current===player){
+    game.revision++;
+    game.stats.turns++;
+    game.current=nextPlayer(game);
+    game.phase='turn';
+    game.pending=null;
+    game.drawnCardId=null;
+    game.emptyPasses=0;
+    clearWindows(game);
+    if(game.privateReveal?.viewer===player)game.privateReveal=null;
+  }
+  if(announce)logEvent(game,'timeout',`${game.players[player].name} hết 10 giây!${game.phase==='round-over'?'':' Chuyển lượt.'}`,player);
+  return game;
+}
+
+function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
+  const departed=new Set(members.map(member=>member.id));
+  room.kickedTokens=[...(room.kickedTokens??[]),...members.map(member=>member.tokenHash)];
+  room.members=room.members.filter(member=>!departed.has(member.id));
+  if(departed.has(room.hostId))room.hostId=room.members[0]?.id??'';
+  const text=`${members.map(member=>member.name).join(', ')} đã bị mời ra vì vắng mặt.`;
+  room.notice={version:room.version+1,text};
+  if(room.status==='lobby'){
+    room.members.forEach((member,seat)=>{member.seat=seat;});
+    return;
+  }
+  if(room.status!=='playing'||!room.game)return;
+
+  let game=room.game;
+  const departedSeats=new Set(members.map(member=>member.seat));
+  const oldCurrent=game.current;
+  // Remove the other seats first so any automatic hand-off skips them.
+  function eliminate(seat:number) {
+    const player=game.players[seat];
+    game.removed.push(...player.hand);
+    player.hand=[];
+    player.eliminated=true;
+    player.forfeited=true;
+    player.unoDeclared=false;
+    if(game.privateReveal?.viewer===seat)game.privateReveal=null;
+  }
+  for(const seat of departedSeats)if(seat!==oldCurrent)eliminate(seat);
+  if(game.pending?.returnTo!==undefined&&departedSeats.has(game.pending.returnTo)){
+    game.pending.returnTo=nextPlayer(game,game.pending.returnTo);
+  }
+  if(departedSeats.has(oldCurrent)){
+    if(livingSeats(game).length>2)game=skipTimedTurn(game,false);
+    eliminate(oldCurrent);
+    if(game.players[game.current].eliminated)game.current=nextPlayer(game);
+    room.turnDeadline=at+TURN_MS;
+  }
+  setWindows(game,windows(game).filter(window=>!departedSeats.has(window.player)));
+  if(!room.members.length){
+    room.status='lobby';
+    room.game=null;
+    room.lastGameRevision=game.revision;
+    delete room.turnDeadline;
+    return;
+  }
+  const alive=livingSeats(game);
+  if(alive.length===1&&game.phase!=='round-over'){
+    finishRound(game,alive[0],()=>0);
+    game.logs.at(-1)!.text=`${game.players[alive[0]].name} thắng vì là người cuối cùng còn trên bàn.`;
+  }
+  game.revision++;
+  logEvent(game,'kick',text);
+  storeGame(room,game);
+}
+
+/** Tick server deadlines against the stored room clock, independent of browser timers. */
+export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string):RoomRecord|null {
+  if(room.closedAt!==undefined)return null;
+  const due=(candidate:RoomRecord)=>Math.min(
+    (candidate.lastActivityAt??candidate.updatedAt)+ROOM_IDLE_MS,
+    candidate.status==='playing'?(candidate.turnDeadline??candidate.updatedAt+TURN_MS):Infinity,
+    ...candidate.members.map(member=>seenAt(candidate,member)+KICK_MS),
+  );
+  const connectionChanged=room.members.some(member=>
+    member.tokenHash===heartbeatToken
+      ? now-seenAt(room,member)>=HEARTBEAT_MS
+      : !member.offline&&now-seenAt(room,member)>=OFFLINE_MS,
+  );
+  if(due(room)>now&&!connectionChanged)return null;
+
+  const next=structuredClone(room);
+  next.lastActivityAt??=room.updatedAt;
+  if(next.status==='playing')next.turnDeadline??=room.updatedAt+TURN_MS;
+  const expireAt=next.lastActivityAt+ROOM_IDLE_MS;
+  for(let event=due(next);event<=now;event=due(next)){
+    const kicked=next.members.filter(member=>seenAt(next,member)+KICK_MS<=event);
+    if(kicked.length)kickMembers(next,kicked,event);
+    if(expireAt<=event){
+      next.closedAt=event;
+      next.game=null;
+      delete next.turnDeadline;
+      break;
+    }
+    if(next.status==='playing'&&next.game&&next.turnDeadline!==undefined&&next.turnDeadline<=event){
+      const game=skipTimedTurn(next.game);
+      storeGame(next,game);
+      if(next.status==='playing')next.turnDeadline=event+TURN_MS;
+    }
+  }
+  if(next.closedAt===undefined){
+    for(const member of next.members){
+      const elapsed=now-seenAt(next,member);
+      if(member.tokenHash===heartbeatToken&&elapsed>=HEARTBEAT_MS){
+        member.lastSeenAt=now;
+        member.offline=false;
+      }else if(elapsed>=OFFLINE_MS)member.offline=true;
+    }
+  }
+  next.version++;
+  next.updatedAt=now;
+  return next;
+}

@@ -5,14 +5,22 @@ interface Credentials {code:string;token:string;name:string;}
 interface PendingRequest {path:string;body:Record<string,unknown>;}
 const CREDENTIAL_KEY='boardgems.room.v1';
 const PENDING_KEY='boardgems.room-pending.v1';
-export function readRoomCredentials():Credentials|null {
-  try{const c=JSON.parse(sessionStorage.getItem(CREDENTIAL_KEY)||'null');return c&&typeof c.code==='string'&&typeof c.token==='string'?c:null;}catch{return null;}
+export function readRoomCredentials(code?:string):Credentials|null {
+  function read(storage:Storage,key:string):Credentials|null {
+    const c=JSON.parse(storage.getItem(key)||'null');
+    return c&&typeof c.code==='string'&&typeof c.token==='string'&&(!code||c.code===code)?c:null;
+  }
+  try{const current=read(sessionStorage,CREDENTIAL_KEY);if(current)return current;}catch{}
+  try{return read(localStorage,code?`${CREDENTIAL_KEY}.${code}`:CREDENTIAL_KEY);}catch{return null;}
 }
 export class RoomError extends Error {
   room?:RoomSnapshot;
   code?:string;
   status?:number;
   constructor(message:string,room?:RoomSnapshot,code?:string,status?:number){super(message);this.room=room;this.code=code;this.status=status;}
+}
+export function roomEnded(error:unknown):error is RoomError & {code:'PLAYER_KICKED'|'ROOM_EXPIRED'} {
+  return error instanceof RoomError&&(error.code==='PLAYER_KICKED'||error.code==='ROOM_EXPIRED');
 }
 interface RoomResponse {room:RoomSnapshot;token?:string;duplicate?:boolean;}
 async function request(path:string,token?:string,body?:Record<string,unknown>,knownRoom?:RoomSnapshot):Promise<RoomResponse>{
@@ -34,6 +42,11 @@ export class RoomClient {
   constructor(credentials:Credentials){
     this.credentials=credentials;
     try{sessionStorage.setItem(CREDENTIAL_KEY,JSON.stringify(credentials));const p=JSON.parse(sessionStorage.getItem(PENDING_KEY)||'null');if(p?.path?.startsWith(`/api/rooms/${credentials.code}/`))this.pending=p;}catch{}
+    try{
+      const saved=JSON.stringify(credentials);
+      localStorage.setItem(CREDENTIAL_KEY,saved);
+      localStorage.setItem(`${CREDENTIAL_KEY}.${credentials.code}`,saved);
+    }catch{}
   }
   static async create(name:string,mode:GameMode){
     const data=await request('/api/rooms',undefined,{name,mode});

@@ -1,5 +1,5 @@
 import type { ActionResult, Card, CardFace, EngineAdapter, GameAction, GameOptions, GameState, PlayerView } from './types.ts';
-import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, drawCards, logEvent, nextPlayer } from './core.ts';
+import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, drawCards, logEvent, nextPlayer, livingSeats } from './core.ts';
 import { clearWindows, completeIfEmpty, decorateUno, exposeUno, handleUno, prepareAction, validateTurn } from './variant-shared.ts';
 
 /** 104 playable cards plus8 Power tokens. Only total112/8Power are verified by HMY99-4B71. */
@@ -110,7 +110,7 @@ function flexAct(original: GameState, action: GameAction): ActionResult {
     if (useFlex ? !flexPlayable(original, action.player, card) : !regularPlayable(original, card)) return { state: original, error: useFlex ? !original.players[action.player].power ? 'Power đang đỏ: chưa thể dùng mặt Flex.' : 'Mặt Flex của lá này không khớp hoặc lá không có Flex.' : 'Mặt thường không khớp. Nếu Power xanh, hãy kiểm tra màu phụ Flex.' };
     if (card.face.color === 'wild' && (!action.color || !CLASSIC_COLORS.includes(action.color))) return { state: original, error: 'Hãy chọn màu để tiếp tục.' };
     const targetNeeded = useFlex && ['flex-target2', 'flex-wild4'].includes(card.face.kind);
-    if (targetNeeded && (!Number.isInteger(action.target) || !original.players[action.target!] || action.target === action.player)) return { state: original, error: 'Mặt Flex này cần chọn một người chơi khác nhận phạt.' };
+    if (targetNeeded && (!Number.isInteger(action.target) || !original.players[action.target!] || original.players[action.target!].eliminated || action.target === action.player)) return { state: original, error: 'Mặt Flex này cần chọn một người chơi khác nhận phạt.' };
     const guilty = card.face.kind === 'flex-wild4' && !useFlex ? guiltyOfRegularWild4(original, action.player, card.id) : false;
     const state = structuredClone(original); prepareAction(state, action.player, original.phase === 'turn');
     const previousColor = state.activeColor;
@@ -141,7 +141,7 @@ function flexAct(original: GameState, action: GameAction): ActionResult {
       drawPenalty(state, victim, 2, true); state.current = nextPlayer(state, victim);
     } else if (symbol(played.face.kind) === 'skip') state.current = nextPlayer(state, action.player, 2);
     else if (symbol(played.face.kind) === 'reverse') {
-      state.direction = state.direction === 1 ? -1 : 1; state.current = state.players.length === 2 ? action.player : nextPlayer(state, action.player);
+      state.direction = state.direction === 1 ? -1 : 1; state.current = livingSeats(state).length === 2 ? action.player : nextPlayer(state, action.player);
     } else state.current = victim;
     completeIfEmpty(state, flexScore);
     return { state };
@@ -154,7 +154,7 @@ function flexAct(original: GameState, action: GameAction): ActionResult {
     if (drawn.length && canPlay(state, action.player, drawn[0])) { state.drawnCardId = drawn[0].id; state.phase = 'drawn'; state.emptyPasses = 0; }
     else {
       state.drawnCardId = null; state.phase = 'turn'; state.current = nextPlayer(state); state.emptyPasses = drawn.length ? 0 : state.emptyPasses + 1;
-      if (!drawn.length && state.emptyPasses >= state.players.length && state.players.every((p, i) => p.hand.every(c => !canPlay(state, i, c)))) {
+      if (!drawn.length && state.emptyPasses >= livingSeats(state).length && state.players.every((p, i) => p.hand.every(c => !canPlay(state, i, c)))) {
         state.phase = 'stalled'; logEvent(state, 'stalled', 'Mọi người đều không thể đánh và không còn bài để rút. Vòng dừng, không có người thắng.');
       }
     }

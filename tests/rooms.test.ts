@@ -25,10 +25,10 @@ function client(handler: (request: Request) => Promise<Response>) {
     return { status: response.status, data: await response.json() as Reply, headers: response.headers };
   };
 }
-async function setup(mode = 'classic', count = 2, override?: RoomStore) {
+async function setup(mode = 'classic', count = 2, override?: RoomStore, now?:()=>number) {
   const sqlite = new SqliteRoomStore(); sqlite.migrate();
   const store = override ?? sqlite;
-  const call = client(createApiHandler(store));
+  const call = client(createApiHandler(store,{now}));
   const host = await call('', 'POST', { mode, name: 'An' });
   assert.equal(host.status, 201, JSON.stringify(host.data));
   const code = host.data.room!.code;
@@ -59,10 +59,109 @@ function assertPrivate(room: RoomSnapshot, tokens: string[]) {
   const text = JSON.stringify(room);
   for (const key of ['token', 'tokenHash', 'seed', 'rng', 'deck', 'discard', 'removed', 'privateReveal']) assert.equal(text.includes(`"${key}":`), false, `leaked ${key}`);
   for (const token of tokens) assert.equal(text.includes(token), false);
-  for (const member of room.members) assert.deepEqual(Object.keys(member).sort(), ['id', 'name', 'ready', 'seat']);
+  for (const member of room.members) assert.deepEqual(Object.keys(member).sort(), ['connected', 'id', 'name', 'ready', 'seat']);
   for (const player of room.view?.players ?? []) assert.equal('hand' in player, false);
   if (room.view?.pending) for (const key of ['guilty', 'reveal']) assert.equal(key in room.view.pending, false);
 }
+
+test('Server advances an expired turn exactly once even when players poll concurrently', async () => {
+  let time=100_000;
+  const s=await setup('classic',3,undefined,()=>time);
+  try{
+    const started=await start(s);
+    assert.equal(started.turnDeadline,time+10_000);
+    const actor=started.view!.current;
+    time+=9999;
+    const before=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!;
+    assert.equal(before.view!.current,actor);
+    assert.equal(before.view!.revision,started.view!.revision);
+    time++;
+    const replies=await Promise.all(s.tokens.map(token=>s.call(`/${s.code}`,'GET',undefined,token)));
+    for(const {data,status} of replies){
+      assert.equal(status,200);
+      assert.notEqual(data.room!.view!.current,actor);
+      assert.equal(data.room!.view!.logs.filter(entry=>entry.kind==='timeout').length,1);
+      assert.equal(data.room!.turnDeadline,time+10_000);
+    }
+    const late=await s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:started.view!.revision,action:{type:'draw'}},s.tokens[actor]);
+    assert.equal(late.data.code,'STALE_REVISION');
+  }finally{s.sqlite.close();}
+});
+
+test('A timed-out penalty target receives the existing stack before the turn moves', async () => {
+  let time=100_000;
+  const s=await setup('no-mercy',3,undefined,()=>time);
+  try{
+    const started=await start(s);
+    const room=(await s.store.get(s.code))!;
+    const actor=room.game!.current;
+    const before=room.game!.players[actor].hand.length;
+    room.game!.pending={kind:'stack',player:actor,offender:(actor+2)%3,amount:8,lastAmount:4};
+    assert.equal(await s.store.compareAndSwap(room.version,{...room,version:room.version+1}),true);
+    time+=10_000;
+    const timeout=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!;
+    assert.notEqual(timeout.view!.current,actor);
+    assert.equal(timeout.view!.hand.length,before+8);
+    assert.equal(timeout.view!.pending,null);
+    assert.ok(timeout.view!.revision>started.view!.revision);
+  }finally{s.sqlite.close();}
+});
+
+test('Connection marks a missing seat offline, then kicks it and remembers its token', async () => {
+  let time=100_000;
+  const s=await setup('classic',3,undefined,()=>time);
+  const poll=(seat:number)=>s.call(`/${s.code}`,'GET',undefined,s.tokens[seat]);
+  try{
+    const started=await start(s);
+    time+=12_000;
+    const away=(await poll(0)).data.room!;
+    assert.equal(away.members[1].connected,false);
+    assert.equal((await poll(1)).data.room!.members[1].connected,true);
+    await poll(2);
+    for(const offset of [120_000,129_999,130_000,141_999]){
+      time=offset;
+      assert.equal((await poll(0)).status,200);
+      assert.equal((await poll(2)).status,200);
+    }
+    time=142_000;
+    const kicked=(await poll(0)).data.room!;
+    assert.deepEqual(kicked.members.map(member=>member.seat),[0,2]);
+    assert.equal(kicked.status,'playing');
+    assert.notEqual(kicked.view!.current,1);
+    assert.equal(kicked.view!.players[1].eliminated,true);
+    assert.match(kicked.notice!.text,/Người 2/);
+    assert.ok(kicked.view!.revision>started.view!.revision);
+    assert.equal((await poll(1)).data.code,'PLAYER_KICKED');
+    const reconnect=await s.call(`/${s.code}/reconnect`,'POST',{},s.tokens[1]);
+    assert.equal(reconnect.status,410);
+    assert.equal(reconnect.data.code,'PLAYER_KICKED');
+    assertPrivate(kicked,s.tokens);
+  }finally{s.sqlite.close();}
+});
+
+test('Host transfers on a lobby kick and polling alone never extends the one-minute deadline', async () => {
+  let time=100_000;
+  const s=await setup('classic',2,undefined,()=>time);
+  const poll=(seat:number)=>s.call(`/${s.code}`,'GET',undefined,s.tokens[seat]);
+  try{
+    for(let offset=6;offset<60;offset+=6){
+      time=100_000+offset*1000;
+      const response=await poll(1);
+      assert.equal(response.status,200);
+      if(offset>=30){
+        assert.equal(response.data.room!.me.isHost,true);
+        assert.equal(response.data.room!.me.seat,0);
+      }
+    }
+    time=160_000;
+    assert.equal((await poll(1)).data.code,'ROOM_EXPIRED');
+    assert.equal((await poll(0)).data.code,'PLAYER_KICKED');
+    const join=await s.call(`/${s.code}/join`,'POST',{name:'Người mới'});
+    assert.equal(join.status,410);
+    assert.equal(join.data.code,'ROOM_EXPIRED');
+    assert.equal((await s.store.get(s.code))!.closedAt,time);
+  }finally{s.sqlite.close();}
+});
 
 test('Rooms create independent credentials, enforce authorization and expose only own snapshots', async () => {
   const s = await setup();

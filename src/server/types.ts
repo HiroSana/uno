@@ -8,6 +8,8 @@ export interface RoomMember {
   ready: boolean;
   /** A credential hash is authority-only. The raw token is returned once at enrollment. */
   tokenHash: string;
+  lastSeenAt?: number;
+  offline?: boolean;
 }
 export interface RoomRecord {
   schema: 1;
@@ -23,6 +25,11 @@ export interface RoomRecord {
   game: GameState | null;
   createdAt: number;
   updatedAt: number;
+  lastActivityAt?: number;
+  turnDeadline?: number;
+  closedAt?: number;
+  kickedTokens?: string[];
+  notice?: { version: number; text: string };
 }
 export interface ActionReceipt {
   roomCode: string;
@@ -37,6 +44,7 @@ export interface PublicRoomMember {
   name: string;
   seat: number;
   ready: boolean;
+  connected?: boolean;
 }
 /** The only room representation permitted over the network. */
 export interface RoomSnapshot {
@@ -53,6 +61,9 @@ export interface RoomSnapshot {
   view: PlayerView | null;
   createdAt: number;
   updatedAt: number;
+  serverTime?: number;
+  turnDeadline?: number;
+  notice?: { version: number; text: string };
 }
 export interface RoomStore {
   get(code: string): Promise<RoomRecord | null>;

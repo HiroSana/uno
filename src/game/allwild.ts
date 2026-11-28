@@ -1,5 +1,5 @@
 import type { ActionResult, Card, CardFace, EngineAdapter, GameAction, GameOptions, GameState, PlayerView } from './types.ts';
-import { baseView, createBase, drawCards, logEvent, nextPlayer } from './core.ts';
+import { baseView, createBase, drawCards, logEvent, nextPlayer, livingSeats } from './core.ts';
 import { clearWindows, completeIfEmpty, decorateUno, exposeUno, handleUno, prepareAction, validateTurn } from './variant-shared.ts';
 
 /** HHL33 specifies 112 total but not multiplicities. This is an explicitly disclosed web deck. */
@@ -31,7 +31,7 @@ function allWildAct(original: GameState, action: GameAction): ActionResult {
     const card = original.players[action.player].hand.find(c => c.id === action.cardId);
     if (!card) return { state: original, error: 'Lá bài không có trên tay bạn.' };
     if (original.phase === 'drawn' && action.cardId !== original.drawnCardId) return { state: original, error: 'Sau khi rút, bạn chỉ được đánh lá vừa rút.' };
-    if (['swap', 'targeted2'].includes(card.face.kind) && (!Number.isInteger(action.target) || !original.players[action.target!] || action.target === action.player)) return { state: original, error: 'Hãy chọn một người chơi khác làm mục tiêu.' };
+    if (['swap', 'targeted2'].includes(card.face.kind) && (!Number.isInteger(action.target) || !original.players[action.target!] || original.players[action.target!].eliminated || action.target === action.player)) return { state: original, error: 'Hãy chọn một người chơi khác làm mục tiêu.' };
     const state = structuredClone(original);
     prepareAction(state, action.player, original.phase === 'turn');
     const hand = state.players[action.player].hand;
@@ -44,7 +44,7 @@ function allWildAct(original: GameState, action: GameAction): ActionResult {
     switch (played.face.kind) {
       case 'reverse':
         state.direction = state.direction === 1 ? -1 : 1;
-        state.current = state.players.length === 2 ? action.player : nextPlayer(state, action.player);
+        state.current = livingSeats(state).length === 2 ? action.player : nextPlayer(state, action.player);
         break;
       case 'skip': state.current = nextPlayer(state, action.player, 2); break;
       case 'skip2': state.current = nextPlayer(state, action.player, 3); break;

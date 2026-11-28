@@ -1,6 +1,7 @@
 import { applyAction, createGame, engines, getPlayerView } from '../game/index.ts';
 import type { Color, GameAction, GameMode } from '../game/types.ts';
 import type { ActionReceipt, RoomMember, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
+import { advanceRoom, TURN_MS } from './room-lifecycle.ts';
 
 const MAX_ROOM_PLAYERS = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -80,18 +81,24 @@ async function credential(request: Request): Promise<string> {
   return digest(match[1]);
 }
 function memberFor(room: RoomRecord, tokenHash: string): RoomMember {
+  if(room.kickedTokens?.includes(tokenHash))fail(410,'PLAYER_KICKED','Bạn đã bị mời ra khỏi phòng vì vắng mặt quá 30 giây.');
+  requireOpen(room);
   const member = room.members.find(m => m.tokenHash === tokenHash);
   if (!member) fail(401, 'INVALID_TOKEN', 'Mã truy cập không thuộc phòng này. Hãy dùng thiết bị đã tham gia hoặc vào một ghế mới.');
   return member;
 }
-function snapshot(room: RoomRecord, member: RoomMember): RoomSnapshot {
+function requireOpen(room:RoomRecord):void {
+  if(room.closedAt!==undefined)fail(410,'ROOM_EXPIRED','Phòng đã đóng vì không có hoạt động trong 1 phút.');
+}
+function snapshot(room: RoomRecord, member: RoomMember, serverTime=Date.now()): RoomSnapshot {
   return {
     code: room.code, mode: room.mode, status: room.status, version: room.version, round: room.round,
     minPlayers: 2, maxPlayers: MAX_ROOM_PLAYERS, hostId: room.hostId,
-    members: room.members.map(({ id, name, seat, ready }) => ({ id, name, seat, ready })),
+    members: room.members.map(({ id, name, seat, ready, offline }) => ({ id, name, seat, ready, connected:!offline })),
     me: { id: member.id, seat: member.seat, isHost: member.id === room.hostId },
     view: room.game ? getPlayerView(room.game, member.seat) : null,
     createdAt: room.createdAt, updatedAt: room.updatedAt,
+    serverTime, turnDeadline:room.turnDeadline, notice:room.notice,
   };
 }
 function requireHost(room: RoomRecord, member: RoomMember): void {
@@ -126,10 +133,19 @@ export interface ApiOptions { now?: () => number; maxCasRetries?: number }
 export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (request: Request) => Promise<Response> {
   const now = options.now ?? Date.now;
   const retries = options.maxCasRetries ?? 10;
-  async function load(code: string): Promise<RoomRecord> {
-    const room = await store.get(code);
-    if (!room) fail(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng. Hãy kiểm tra mã gồm 6 ký tự.');
-    return room;
+  async function load(code: string, tokenHash?:string, heartbeat=false): Promise<RoomRecord> {
+    for(let attempt=0;attempt<retries;attempt++){
+      const room=await store.get(code);
+      if(!room)fail(404,'ROOM_NOT_FOUND','Không tìm thấy phòng. Hãy kiểm tra mã gồm 6 ký tự.');
+      if(tokenHash)memberFor(room,tokenHash);else requireOpen(room);
+      const next=advanceRoom(room,now(),heartbeat?tokenHash:undefined);
+      if(!next)return room;
+      if(await store.compareAndSwap(room.version,next)){
+        if(tokenHash)memberFor(next,tokenHash);else requireOpen(next);
+        return next;
+      }
+    }
+    fail(503,'ROOM_BUSY','Phòng đang cập nhật. Vui lòng thử lại.');
   }
   async function enroll(body: Record<string, unknown>, code?: string): Promise<Response> {
     const name = playerName(body.name);
@@ -138,12 +154,12 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       const mode = validMode(body.mode ?? 'classic');
       for (let attempt = 0; attempt < retries; attempt++) {
         const time = now();
-        const member: RoomMember = { id, name, seat: 0, ready: false, tokenHash };
+        const member: RoomMember = { id, name, seat: 0, ready: false, tokenHash, lastSeenAt:time };
         const room: RoomRecord = {
           schema: 1, code: roomCode(), mode, version: 1, status: 'lobby', hostId: id,
-          members: [member], round: 0, lastGameRevision: -1, game: null, createdAt: time, updatedAt: time,
+          members: [member], round: 0, lastGameRevision: -1, game: null, createdAt: time, updatedAt: time, lastActivityAt:time,
         };
-        if (await store.insert(room)) return json({ token, room: snapshot(room, member) }, 201);
+        if (await store.insert(room)) return json({ token, room: snapshot(room, member, now()) }, 201);
       }
       fail(503, 'CREATE_BUSY', 'Chưa tạo được phòng. Bạn hãy thử lại.');
     }
@@ -151,17 +167,21 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       const room = await load(code);
       if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Ván đã bắt đầu. Chỉ người đã có ghế mới có thể kết nối lại.');
       if (room.members.length >= MAX_ROOM_PLAYERS) fail(409, 'ROOM_FULL', `Phòng đã đủ ${MAX_ROOM_PLAYERS} người chơi.`);
-      const member: RoomMember = { id, name, seat: room.members.length, ready: false, tokenHash };
+      const time=now();
+      const member: RoomMember = { id, name, seat: room.members.length, ready: false, tokenHash, lastSeenAt:time };
       const next = structuredClone(room);
-      next.members.push(member); next.version++; next.updatedAt = now();
-      if (await store.compareAndSwap(room.version, next)) return json({ token, room: snapshot(next, member) }, 201);
+      next.members.push(member);
+      if(!next.hostId)next.hostId=member.id;
+      next.version++;
+      next.updatedAt=next.lastActivityAt=time;
+      if (await store.compareAndSwap(room.version, next)) return json({ token, room: snapshot(next, member, now()) }, 201);
     }
     fail(409, 'ROOM_BUSY', 'Phòng đang nhận thay đổi khác. Hãy thử tham gia lại.');
   }
   async function mutate(code: string, route: string, body: Record<string, unknown>, tokenHash: string): Promise<Response> {
     const actionId = requestId(body.actionId);
     for (let attempt = 0; attempt < retries; attempt++) {
-      const room = await load(code), member = memberFor(room, tokenHash);
+      const room = await load(code,tokenHash), member = memberFor(room, tokenHash);
       let action: GameAction | undefined;
       let fingerprintInput: unknown;
       if (route === 'action') {
@@ -176,13 +196,14 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       const prior = await store.receipt(code, member.id, actionId);
       if (prior) {
         if (prior.fingerprint !== fingerprint) fail(409, 'ACTION_ID_REUSED', 'actionId này đã dùng cho yêu cầu khác. Hãy tạo mã mới.', snapshot(room, member));
-        const latest = await load(code);
-        return json({ room: snapshot(latest, memberFor(latest, tokenHash)), duplicate: true });
+        return json({ room: snapshot(room, member, now()), duplicate: true });
       }
       const next = structuredClone(room);
+      const time=now();
+      const actor=next.members.find(candidate=>candidate.id===member.id)!;
       if (route === 'ready') {
         if (room.status !== 'lobby') fail(409, 'NOT_IN_LOBBY', 'Chỉ đổi sẵn sàng khi đang ở phòng chờ.', snapshot(room, member));
-        next.members[member.seat].ready = body.ready as boolean;
+        actor.ready = body.ready as boolean;
       } else if (route === 'start') {
         requireHost(room, member);
         if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Phòng đã bắt đầu ván.', snapshot(room, member));
@@ -192,26 +213,33 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         next.game.revision = room.lastGameRevision + 1;
         next.lastGameRevision = next.game.revision;
         next.round++; next.status = 'playing';
+        next.turnDeadline=time+TURN_MS;
       } else if (route === 'action') {
         if (room.status !== 'playing' || !room.game) fail(409, 'GAME_NOT_PLAYING', 'Phòng hiện không có ván đang chơi.', snapshot(room, member));
-        if (body.expectedRevision !== room.game.revision) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member));
+        if (body.expectedRevision !== room.game.revision) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member, now()));
         const result = applyAction(room.game, action!);
         if (result.error) fail(422, 'ILLEGAL_ACTION', result.error, snapshot(room, member));
         next.game = result.state;
         next.lastGameRevision = result.state.revision;
-        if (['round-over', 'stalled'].includes(result.state.phase)) next.status = 'finished';
+        if (['round-over', 'stalled'].includes(result.state.phase)){
+          next.status = 'finished';
+          delete next.turnDeadline;
+        }else if(result.state.current!==room.game.current||(member.seat===room.game.current&&action!.type!=='uno'&&action!.type!=='catch')){
+          next.turnDeadline=time+TURN_MS;
+        }
       } else if (route === 'rematch') {
         requireHost(room, member);
         if (room.status !== 'finished') fail(409, 'ROUND_NOT_FINISHED', 'Chờ ván hiện tại kết thúc trước khi mở ván mới.', snapshot(room, member));
         next.status = 'lobby'; next.game = null;
-        next.members.forEach(m => { m.ready = false; });
+        next.members.forEach((m,seat) => { m.ready = false; m.seat=seat; });
       } else fail(404, 'ENDPOINT_NOT_FOUND', 'Không có thao tác này.');
-      next.version++; next.updatedAt = now();
+      actor.lastSeenAt=time; actor.offline=false;
+      next.version++; next.updatedAt=next.lastActivityAt=time;
       const receipt: ActionReceipt = { roomCode: code, memberId: member.id, actionId, fingerprint, appliedVersion: next.version, createdAt: next.updatedAt };
-      if (await store.compareAndSwap(room.version, next, receipt)) return json({ room: snapshot(next, next.members[member.seat]) });
+      if (await store.compareAndSwap(room.version, next, receipt)) return json({ room: snapshot(next, actor, now()) });
       // The winning mutation may have altered readiness, phase, actor, or revision. Reload all of it.
     }
-    const latest = await load(code);
+    const latest = await load(code,tokenHash);
     fail(409, 'ROOM_BUSY', 'Có nhiều thao tác cùng lúc. Đã cập nhật bàn; hãy thử lại.', snapshot(latest, memberFor(latest, tokenHash)));
   }
   return async function handle(request: Request): Promise<Response> {
@@ -232,12 +260,12 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       if (route === 'join' && request.method === 'POST') return await enroll(await bodyOf(request), code);
       const tokenHash = await credential(request);
       if ((!route && request.method === 'GET') || (route === 'reconnect' && request.method === 'POST')) {
-        const room = await load(code);
+        const room = await load(code,tokenHash,true);
         const member = memberFor(room, tokenHash);
         if (request.method === 'GET' && url.searchParams.get('since') === String(room.version)) {
           return new Response(null, { status: 204, headers: JSON_HEADERS });
         }
-        return json({ room: snapshot(room, member) });
+        return json({ room: snapshot(room, member, now()) });
       }
       if (['ready', 'start', 'action', 'rematch'].includes(route) && request.method === 'POST') return await mutate(code, route, await bodyOf(request), tokenHash);
       fail(405, 'METHOD_NOT_ALLOWED', 'Phương thức HTTP không phù hợp với thao tác này.');

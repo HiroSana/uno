@@ -5,11 +5,13 @@ import { CardArt } from './Card.tsx';
 import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 
-export function TurnBanner({ view, online, busy, completed }: {
+export function TurnBanner({ view, online, busy, completed, deadline, serverTime }: {
   view: PlayerView;
   online: boolean;
   busy: boolean;
   completed: boolean;
+  deadline?:number;
+  serverTime?:number;
 }) {
   const mine = !completed && view.current === view.me;
   const drawRequired = mine && view.canDraw && view.playableIds.length === 0;
@@ -28,9 +30,22 @@ export function TurnBanner({ view, online, busy, completed }: {
       <strong key={mine ? needed : view.current}>
         {completed ? 'Ván đã kết thúc' : mine ? 'Đến lượt bạn' : `${view.players[view.current].name} ${online ? 'đang đi lượt' : 'đang nghĩ'}`}
       </strong>
-      <span>{instruction}</span>
+      <span className="turn-instruction">{instruction}</span>
+      {!completed&&deadline!==undefined&&<TurnClock deadline={deadline} serverTime={serverTime}/>}
     </div>
   );
+}
+
+function TurnClock({deadline,serverTime}:{deadline:number;serverTime?:number}){
+  const [seconds,setSeconds]=useState(()=>Math.max(0,Math.ceil((deadline-(serverTime??Date.now()))/1000)));
+  useEffect(()=>{
+    const due=Date.now()+deadline-(serverTime??Date.now());
+    const update=()=>setSeconds(Math.max(0,Math.ceil((due-Date.now())/1000)));
+    update();
+    const timer=setInterval(update,200);
+    return()=>clearInterval(timer);
+  },[deadline,serverTime]);
+  return <time className={`turn-clock${seconds<=3?' turn-clock-urgent':''}`} role="timer" aria-label={`Còn ${seconds} giây`}>{seconds}<small>s</small></time>;
 }
 
 export function DrawPile({ view, busy, drawing, draw }: { view: PlayerView; busy: boolean; drawing: boolean; draw: () => void }) {

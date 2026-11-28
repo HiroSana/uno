@@ -1,0 +1,113 @@
+.turn-clock {
+  min-width: 42px;
+  flex: none;
+  display: inline-flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 1px solid currentColor;
+  border-radius: 7px;
+  color: #ffde8b;
+  font-weight: 850;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-clock-urgent,
+.disconnected-seat {
+  color: #ffae8e;
+}
+
+.table-event,
+.dark-side .table-event,
+.toast {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  z-index: 30;
+  width: max-content;
+  max-width: min(84vw, 680px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4em;
+  transform: translate(-50%,-50%);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  color: #fff6d5;
+  text-align: center;
+  font-family: 'Be Vietnam Pro', system-ui, sans-serif;
+  font-size: clamp(1.03rem, 3.25vw, 1.85rem);
+  font-weight: 900;
+  font-style: italic;
+  font-synthesis: style;
+  letter-spacing: -.04em;
+  line-height: 1.25;
+  text-shadow: 0 2px 2px #15202c, 0 3px 7px #080d13, 0 0 13px #081b2c;
+}
+
+.table-event,
+.dark-side .table-event {
+  animation: table-callout 2.5s cubic-bezier(.18,.68,.25,1) both;
+}
+
+.table-event svg,
+.toast > svg {
+  width: 1em;
+  min-width: 1em;
+  height: 1em;
+  color: #ffe198;
+  filter: drop-shadow(0 2px 4px #0a1117);
+}
+
+.toast {
+  z-index: 85;
+  animation: notification-pop 350ms cubic-bezier(.15,.7,.2,1) both;
+}
+
+.toast button {
+  flex: none;
+  pointer-events: auto;
+  color: #fff6d5;
+  filter: drop-shadow(0 2px 3px #08121a);
+}
+
+.table-event.event-muted {
+  visibility: hidden;
+}
+
+.app[data-theme] .modal-panel.room-ended {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+  text-shadow: 0 3px 12px #081b2c;
+}
+
+.room-ended .modal-heading {
+  justify-content: center;
+}
+
+.room-ended p {
+  margin: 15px 0 23px;
+  line-height: 1.65;
+}
+
+@keyframes table-callout {
+  0% { opacity: 0; transform: translate(-50%,-38%) scale(.88) rotate(-2deg); }
+  14% { opacity: 1; transform: translate(-50%,-52%) scale(1.03); }
+  23%, 77% { opacity: 1; transform: translate(-50%,-50%); }
+  100% { opacity: 0; transform: translate(-50%,-59%); }
+}
+
+@keyframes notification-pop {
+  from { opacity: .2; transform: translate(-50%,-44%) scale(.94); }
+  to { opacity: 1; transform: translate(-50%,-50%); }
+}
+
+@media (max-width: 620px) {
+  .turn-banner:has(.turn-clock) .turn-instruction { max-width: 42%; }
+}

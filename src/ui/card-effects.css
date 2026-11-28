@@ -166,7 +166,7 @@
   animation: turn-arrives 410ms cubic-bezier(.2,.75,.3,1) both;
 }
 
-.turn-banner.your-turn > span:last-child {
+.turn-banner.your-turn > .turn-instruction {
   color: #f5e5ba;
 }
 

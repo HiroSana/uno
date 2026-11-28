@@ -1,5 +1,5 @@
 import type { ActionResult, Card, CardFace, Color, EngineAdapter, GameAction, GameOptions, GameState, PlayerView } from './types.ts';
-import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, DARK_COLORS, drawCards, faceOf, hashSeed, logEvent, nextPlayer, shuffle } from './core.ts';
+import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, DARK_COLORS, drawCards, faceOf, hashSeed, logEvent, nextPlayer, shuffle, livingSeats } from './core.ts';
 import { clearWindows, completeIfEmpty, decorateUno, exposeUno, handleUno, prepareAction, validateTurn } from './variant-shared.ts';
 
 /** Each side matches GDR44's exact counts. Pairing is an explicitly disclosed seeded web adaptation. */
@@ -152,7 +152,7 @@ function flipAct(original: GameState, action: GameAction): ActionResult {
       }
       case 'reverse':
         state.direction = state.direction === 1 ? -1 : 1;
-        state.current = state.players.length === 2 ? action.player : nextPlayer(state, action.player);
+        state.current = livingSeats(state).length === 2 ? action.player : nextPlayer(state, action.player);
         break;
       case 'skip': state.current = nextPlayer(state, action.player, 2); break;
       case 'skip-all': state.current = action.player; break;
@@ -171,7 +171,7 @@ function flipAct(original: GameState, action: GameAction): ActionResult {
     else {
       state.drawnCardId = null; state.phase = 'turn'; state.current = nextPlayer(state);
       state.emptyPasses = drawn.length ? 0 : state.emptyPasses + 1;
-      if (!drawn.length && state.emptyPasses >= state.players.length && state.players.every(p => p.hand.every(c => !canPlay(state, c)))) {
+      if (!drawn.length && state.emptyPasses >= livingSeats(state).length && state.players.every(p => p.hand.every(c => !canPlay(state, c)))) {
         state.phase = 'stalled'; logEvent(state, 'stalled', 'Mọi người đều không thể đánh, không còn bài để rút. Vòng dừng và không có người thắng.');
       }
     }

@@ -23,6 +23,9 @@ export function shuffle<T>(state: Pick<GameState, 'rng'>, cards: T[]): T[] {
   }
   return result;
 }
+export function livingSeats(state: GameState): number[] {
+  return state.players.flatMap((player, seat) => player.eliminated ? [] : [seat]);
+}
 export function nextPlayer(state: GameState, from = state.current, steps = 1): number {
   let index = from;
   const alive = state.players.filter(p => !p.eliminated).length;
@@ -102,6 +105,7 @@ export function recycleDeck(state: GameState): boolean {
 }
 /** Draw as many available physical cards as possible; never creates cards or changes the winner. */
 export function drawCards(state: GameState, player: number, amount: number): Card[] {
+  if (state.players[player].eliminated) return [];
   const drawn: Card[] = [];
   for (let i = 0; i < amount; i++) {
     if (!state.deck.length && !recycleDeck(state)) break;

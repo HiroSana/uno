@@ -1,5 +1,5 @@
 import type { ActionResult, Card, CardFace, EngineAdapter, GameAction, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
-import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, drawCards, faceOf, finishRound, logEvent, nextPlayer, shuffle } from './core.ts';
+import { baseView, CLASSIC_COLORS, COLOR_NAMES, createBase, drawCards, faceOf, finishRound, logEvent, nextPlayer, shuffle, livingSeats } from './core.ts';
 
 export function createClassicDeck(): Card[] {
   const cards: Card[] = [];
@@ -131,7 +131,7 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
       state.phase = 'drawn'; state.drawnCardId = drawn[0].id;
     } else {
       state.current = nextPlayer(state); state.drawnCardId = null;
-      if (!drawn.length && state.emptyPasses >= state.players.length && state.players.every(p => p.hand.every(c => !isClassicPlayable(state, c)))) {
+      if (!drawn.length && state.emptyPasses >= livingSeats(state).length && state.players.every(p => p.hand.every(c => !isClassicPlayable(state, c)))) {
         state.phase = 'stalled'; logEvent(state, 'stalled', 'Không còn lá để rút và không ai đánh được. Vòng hòa, không tự gán người thắng.');
       }
     }
@@ -151,7 +151,7 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
   if (!isClassicPlayable(state, card)) return reject(original, `Lá này không khớp màu ${COLOR_NAMES[state.activeColor]}, số hoặc ký hiệu trên bàn.`);
   if (face.color === 'wild' && (!action.color || !CLASSIC_COLORS.includes(action.color))) return reject(original, 'Hãy chọn một màu cho lá Wild.');
   const swap = !!state.custom.sevenZero && face.kind === 'number' && face.value === 7;
-  if (swap && (action.target === undefined || !Number.isInteger(action.target) || !state.players[action.target] || action.target === action.player)) return reject(original, 'Lá 7 cần chọn một đối thủ để đổi tay bài.');
+  if (swap && (action.target === undefined || !Number.isInteger(action.target) || !state.players[action.target] || state.players[action.target].eliminated || action.target === action.player)) return reject(original, 'Lá 7 cần chọn một đối thủ để đổi tay bài.');
   if (state.phase === 'turn') state.stats.turns++;
   clearWindows(state);
   const oldColor = state.activeColor;
@@ -170,14 +170,14 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
     logEvent(state, 'swap', `${actor.name} đổi tay bài với ${state.players[target].name}.`, action.player);
   } else if (state.custom.sevenZero && face.kind === 'number' && face.value === 0) {
     const hands = state.players.map(p => p.hand);
-    for (let i = 0; i < state.players.length; i++) { state.players[nextPlayer(state, i)].hand = hands[i]; state.players[i].unoDeclared = false; }
-    unoCandidates = state.players.map((_, i) => i);
+    unoCandidates = livingSeats(state);
+    for (const i of unoCandidates) { state.players[nextPlayer(state, i)].hand = hands[i]; state.players[i].unoDeclared = false; }
     logEvent(state, 'rotate', 'Mọi người chuyền tay bài theo chiều chơi.', action.player);
   }
   if (face.kind === 'reverse') {
     state.direction = state.direction === 1 ? -1 : 1;
-    state.current = state.players.length === 2 ? action.player : nextPlayer(state, action.player);
-    logEvent(state, 'reverse', state.players.length === 2 ? 'Hai người: Đổi chiều có tác dụng Mất lượt.' : 'Chiều chơi đã đảo ngược.', action.player);
+    state.current = livingSeats(state).length === 2 ? action.player : nextPlayer(state, action.player);
+    logEvent(state, 'reverse', livingSeats(state).length === 2 ? 'Hai người: Đổi chiều có tác dụng Mất lượt.' : 'Chiều chơi đã đảo ngược.', action.player);
   } else if (face.kind === 'skip') {
     const skipped = nextPlayer(state, action.player); state.current = nextPlayer(state, action.player, 2);
     logEvent(state, 'skip', `${state.players[skipped].name} mất lượt.`, skipped);

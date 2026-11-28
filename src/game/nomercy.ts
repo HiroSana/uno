@@ -44,7 +44,7 @@ function finish(state: GameState, finisher?: number): boolean {
   if (winner === undefined) return false;
   clearWindows(state);
   finishRound(state, winner, noMercyScore);
-  const bonus = state.players.filter(p => p.eliminated).length * 250;
+  const bonus = state.players.filter(p => p.eliminated&&!p.forfeited).length * 250;
   state.roundScore += bonus; state.scores[winner] += bonus;
   const winLog = state.logs.at(-1)!;
   winLog.text = `${state.players[winner].name} thắng vòng, nhận ${state.roundScore} điểm${bonus ? ` (gồm ${bonus} điểm thưởng loại người)` : ''}.`;
