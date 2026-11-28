@@ -123,13 +123,18 @@ test('Lobby requires >=2 humans, all ready, host authority, mode limits and no m
     assert.equal((await s.call(`/${s.code}/join`, 'POST', { name: 'Muộn' })).data.code, 'GAME_ALREADY_STARTED');
     assert.equal((await s.call(`/${s.code}/rematch`, 'POST', { actionId: actionId() }, s.tokens[0])).data.code, 'ROUND_NOT_FINISHED');
     const modes = await s.call('/modes');
-    for (const mode of modes.data.modes ?? []) {
-      if (mode.mode === 'express') assert.equal(mode.maxPlayers, 4);
-      if (mode.mode === 'no-mercy') assert.equal(mode.maxPlayers, 6);
-    }
+    assert.ok(modes.data.modes?.length);
+    for (const mode of modes.data.modes) assert.equal(mode.maxPlayers, 4);
     const unavailable = await s.call('', 'POST', { name: 'A', mode: 'invented-mode' }); assert.equal(unavailable.status, 422);
-    const full = await setup('classic', 10);
-    try { assert.equal((await full.call(`/${full.code}/join`, 'POST', { name: 'Người 11' })).data.code, 'ROOM_FULL'); }
+    const full = await setup('classic', 4);
+    try {
+      const rejected = await full.call(`/${full.code}/join`, 'POST', { name: 'Người 5' });
+      assert.equal(rejected.status, 409);
+      assert.equal(rejected.data.code, 'ROOM_FULL');
+      const started = await start(full);
+      assert.equal(started.maxPlayers, 4);
+      assert.equal(started.view!.players.length, 4);
+    }
     finally { full.sqlite.close(); }
   } finally { s.sqlite.close(); }
 });

@@ -2,9 +2,7 @@ import { applyAction, createGame, engines, getPlayerView } from '../game/index.t
 import type { Color, GameAction, GameMode } from '../game/types.ts';
 import type { ActionReceipt, RoomMember, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
 
-export const MODE_LIMITS: Record<GameMode, number> = {
-  classic: 10, custom: 10, express: 4, 'all-wild': 10, flip: 10, 'no-mercy': 6, flex: 8,
-};
+const MAX_ROOM_PLAYERS = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const COLORS: Color[] = ['red', 'yellow', 'green', 'blue', 'pink', 'teal', 'orange', 'purple'];
 const MAX_BODY_BYTES = 16_384;
@@ -67,7 +65,7 @@ function playerName(value: unknown): string {
   return name;
 }
 function validMode(value: unknown): GameMode {
-  if (typeof value !== 'string' || !Object.hasOwn(MODE_LIMITS, value) || !Object.hasOwn(engines, value) || !engines[value as GameMode]) {
+  if (typeof value !== 'string' || !Object.hasOwn(engines, value) || !engines[value as GameMode]) {
     fail(422, 'MODE_UNAVAILABLE', 'Biến thể này chưa sẵn sàng cho phòng trực tuyến.');
   }
   return value as GameMode;
@@ -89,7 +87,7 @@ function memberFor(room: RoomRecord, tokenHash: string): RoomMember {
 function snapshot(room: RoomRecord, member: RoomMember): RoomSnapshot {
   return {
     code: room.code, mode: room.mode, status: room.status, version: room.version, round: room.round,
-    minPlayers: 2, maxPlayers: MODE_LIMITS[room.mode], hostId: room.hostId,
+    minPlayers: 2, maxPlayers: MAX_ROOM_PLAYERS, hostId: room.hostId,
     members: room.members.map(({ id, name, seat, ready }) => ({ id, name, seat, ready })),
     me: { id: member.id, seat: member.seat, isHost: member.id === room.hostId },
     view: room.game ? getPlayerView(room.game, member.seat) : null,
@@ -152,7 +150,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
     for (let attempt = 0; attempt < retries; attempt++) {
       const room = await load(code);
       if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Ván đã bắt đầu. Chỉ người đã có ghế mới có thể kết nối lại.');
-      if (room.members.length >= MODE_LIMITS[room.mode]) fail(409, 'ROOM_FULL', `Phòng đã đủ ${MODE_LIMITS[room.mode]} người chơi.`);
+      if (room.members.length >= MAX_ROOM_PLAYERS) fail(409, 'ROOM_FULL', `Phòng đã đủ ${MAX_ROOM_PLAYERS} người chơi.`);
       const member: RoomMember = { id, name, seat: room.members.length, ready: false, tokenHash };
       const next = structuredClone(room);
       next.members.push(member); next.version++; next.updatedAt = now();
@@ -221,7 +219,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, '');
       if (request.method === 'GET' && path === '/api/rooms/modes') {
-        return json({ modes: Object.keys(engines).filter(mode => engines[mode as GameMode]).map(mode => ({ mode, minPlayers: 2, maxPlayers: MODE_LIMITS[mode as GameMode] })) });
+        return json({ modes: Object.keys(engines).filter(mode => engines[mode as GameMode]).map(mode => ({ mode, minPlayers: 2, maxPlayers: MAX_ROOM_PLAYERS })) });
       }
       if (request.method === 'POST') {
         const origin = request.headers.get('origin');
