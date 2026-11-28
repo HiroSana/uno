@@ -17,10 +17,17 @@ export class BlobRoomStore implements RoomStore {
 
   private async read(code: string) {
     // Polls and CAS retries must see the latest version from origin storage.
-    const result = await get(this.pathname(code), { access: 'private', useCache: false });
+    const result = await get(this.pathname(code), {
+      access: 'private',
+      useCache: false,
+      // CAS needs the stored object's ETag, rather than one for a compressed response.
+      headers: { 'Accept-Encoding': 'identity' },
+    });
     if (!result?.stream) return null;
+    const { etag } = result.blob;
+    if (!etag || etag.startsWith('W/')) throw new BlobError('Room blob has no strong ETag.');
     const data = await new Response(result.stream).json() as StoredRoom;
-    return { code, etag: result.blob.etag, data };
+    return { code, etag, data };
   }
 
   private write(data: StoredRoom, etag?: string) {
