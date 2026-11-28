@@ -14,7 +14,7 @@ export function ActionSparks() {
       const box = button.getBoundingClientRect();
       const x = event.detail ? event.clientX : box.left + box.width / 2;
       const y = event.detail ? event.clientY : box.top + box.height / 2;
-      setSpark({ x, y, amount:button.matches('.primary,.draw-pile,.stack-accept,.uno-button')?5:1, id:++id });
+      setSpark({ x, y, amount:button.matches('.primary,.draw-pile,.stack-accept,.uno-button')?7:2, id:++id });
       clearTimeout(timer);
       timer = setTimeout(() => setSpark(null), 600);
     }

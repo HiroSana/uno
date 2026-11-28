@@ -189,6 +189,7 @@ export default function App(){
     const to=from?document.querySelector('.discard-pile')?.getBoundingClientRect():undefined;
     const play=card?{
       card, previousFace:view.topCard.face, revision:view.revision,
+      stack:view.pending?.kind==='stack'?view.pending.amount??0:0,
       x:from&&to?from.left+from.width/2-to.left-to.width/2:-24,
       y:from&&to?from.top+from.height/2-to.top-to.height/2:68,
     }:undefined;

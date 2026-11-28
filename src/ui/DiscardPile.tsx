@@ -11,6 +11,7 @@ export type CardPreview = {
   card: Card;
   previousFace: CardFace;
   revision: number;
+  stack: number;
   x: number;
   y: number;
 };
@@ -26,10 +27,10 @@ type Impact = {
   combo?:Combo;
 };
 
-function previewPower(card:Card):number {
+function previewPower({card,stack}:CardPreview):number {
   if(card.face.kind==='number')return 2;
-  const penalty=Number(card.face.kind.match(/(?:draw|wild)(\d+)$/)?.[1]);
-  return penalty>=6?penalty:5;
+  const penalty=Number(card.face.kind.match(/(\d+)$/)?.[1])||0;
+  return Math.max(5,stack+penalty);
 }
 
 export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}:{
@@ -51,7 +52,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}
       return;
     }
     if(preview&&preview!==before.preview){
-      sound(previewPower(preview.card)>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
+      sound(previewPower(preview)>=6?'combo':'card',soundEnabled,reducedMotion?0:.145);
     }
     const lastSeen=before.view.logs.at(-1)?.id??0;
     const newLogs=view.logs.filter(entry=>entry.id>lastSeen);
@@ -93,7 +94,7 @@ export function DiscardPile({view,game,round,soundEnabled,reducedMotion,preview}
   const flight=preview??landing?.preview??settling;
   const face=preview?.card.face??view.topCard.face;
   const previousFace=flight?.previousFace??landing?.previousFace;
-  const power=flight?previewPower(flight.card):landing?.power??0;
+  const power=flight?previewPower(flight):landing?.power??0;
   const tint=flight?(power>=6?'#ff943e':COLORS[flight.card.face.color].hex):landing?.tint??'#ffbb66';
   const flightKey=flight?`flight-${flight.revision}-${flight.card.id}`:landing?`play-${landing.logId}`:`idle-${view.topCard.id}-${view.side}`;
   const combo=preview?undefined:landing?.combo;
