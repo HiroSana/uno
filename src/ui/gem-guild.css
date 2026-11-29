@@ -37,6 +37,8 @@
 .guild-heading h1 { font-size:clamp(1.36rem,4vw,2.45rem); line-height:1.14; }
 .guild-heading>span { font-size:.82rem; white-space:nowrap; }
 .guild-turn { color:#8ef0c3; font-size:.88rem; font-weight:750; animation:guild-turn .32s ease-out both; }
+.guild-turnline,.guild-presence { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+.guild-presence { justify-content:space-between; padding:5px 9px; margin-bottom:8px; border:1px solid var(--guild-line); border-radius:8px; color:#c5e8da; font-size:.8rem; }
 .guild-players { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); list-style:none; padding:0; margin:0 0 10px; gap:8px; }
 .guild-player { display:grid; min-width:0; gap:7px; padding:9px; background:linear-gradient(150deg,#21413e,#112c33 68%); }
 .guild-player.guild-active { border-color:#9df3c2; box-shadow:0 0 19px #50c18d45; animation:guild-seat-enter .41s ease-out both; }

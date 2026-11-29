@@ -2,13 +2,14 @@ import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GEMS, GUILD_CARDS, GUILD
 import type { Gem, Gems, GuildCard, Wallet } from '../data/gem-guild.ts';
 import { hashSeed, shuffle } from './core.ts';
 
-export interface GuildPlayer {name:string;gems:Wallet;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;}
+export interface GuildPlayer {name:string;gems:Wallet;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;forfeited?:true;}
 export type GuildAction={type:'mine';gems:Gem[]}|{type:'charge';give:readonly [Gem,Gem]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
 export interface GuildState {
   turn:number;players:GuildPlayer[];stock:Wallet;market:string[][];decks:string[][];
   finishAt:number|null;passes:number;winners:number[];
-  last:{actor:number;type:GuildAction['type'];inflow:Wallet;outflow:Wallet;text:string}|null;
+  last:{actor:number;type:GuildAction['type'];inflow:Wallet;outflow:Wallet;text:string;cardId?:string}|null;
 }
+export type GuildRoomView=Omit<GuildState,'decks'>&{deckCounts:number[];revision:number};
 
 export function createGuild(names:string[],seed:string):GuildState {
   if(names.length<2||names.length>4)throw new Error('Cần từ 2 đến 4 hội.');
@@ -24,7 +25,7 @@ export function createGuild(names:string[],seed:string):GuildState {
   };
 }
 
-export const guildSeat=(state:GuildState)=>state.turn%state.players.length;
+export const guildSeat=(state:Pick<GuildState,'turn'|'players'>)=>state.turn%state.players.length;
 export const bagSize=(player:GuildPlayer)=>sumGems(player.gems)+player.gems.energy+Number(!!player.held);
 export const miningCapacity=(player:GuildPlayer)=>Math.max(0,Math.min(MINE_LIMIT,BAG_LIMIT-bagSize(player)));
 
@@ -49,11 +50,54 @@ function removeMarket(state:GuildState,card:GuildCard) {
 }
 
 function rankGuild(state:GuildState):number[] {
-  const best=Math.max(...state.players.map(player=>player.points));
-  const contenders=state.players.flatMap((player,index)=>player.points===best?[index]:[]);
+  const best=Math.max(...state.players.filter(player=>!player.forfeited).map(player=>player.points));
+  const contenders=state.players.flatMap((player,index)=>!player.forfeited&&player.points===best?[index]:[]);
   const colors=(seat:number)=>GEM_IDS.filter(gem=>state.players[seat].discount[gem]>0).length;
   const diversity=Math.max(...contenders.map(colors));
   return contenders.filter(seat=>colors(seat)===diversity);
+}
+
+function nextGuildTurn(state:GuildState) {
+  const active=state.players.filter(player=>!player.forfeited).length;
+  if(!active)return;
+  do{state.turn++;}while(state.players[guildSeat(state)].forfeited);
+  if(active===1||(state.finishAt!==null&&state.turn>=state.finishAt)||state.passes>=active||(!state.market.some(row=>row.length)&&!state.players.some(seat=>seat.held)))state.winners=rankGuild(state);
+}
+
+export function skipGuildTurn(original:GuildState):GuildState {
+  const state=structuredClone(original);
+  const actor=guildSeat(state);
+  state.last={actor,type:'pass',inflow:emptyWallet(),outflow:emptyWallet(),text:`${state.players[actor].name} hết giờ.`};
+  state.passes=0;
+  nextGuildTurn(state);
+  return state;
+}
+
+export function forfeitGuildSeats(original:GuildState,seats:Set<number>):GuildState {
+  const state=structuredClone(original);
+  for(const seat of seats){
+    const player=state.players[seat];
+    player.forfeited=true;
+    for(const {id} of STONES)state.stock[id]+=player.gems[id];
+    player.gems=emptyWallet();
+    if(player.held){
+      const {id,deposit}=player.held;
+      state.stock[deposit]++;
+      const tier=CARD_BY_ID.get(id)!.tier;
+      if(state.market[tier].length<GUILD_TIERS[tier].slots)state.market[tier].push(id);
+      else state.decks[tier].unshift(id);
+      player.held=null;
+    }
+  }
+  state.passes=0;state.last=null;
+  if(state.players.filter(player=>!player.forfeited).length===1)state.winners=rankGuild(state);
+  else if(state.players[guildSeat(state)].forfeited)nextGuildTurn(state);
+  return state;
+}
+
+export function guildRoomView(state:GuildState,revision:number):GuildRoomView {
+  const {decks,...visible}=state;
+  return {...visible,deckCounts:decks.map(deck=>deck.length),revision};
 }
 
 export function applyGuildAction(original:GuildState,action:GuildAction,expectedTurn:number):{state:GuildState;error?:string} {
@@ -111,10 +155,9 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
 
   for(const {id} of STONES){player.gems[id]+=inflow[id]-outflow[id];state.stock[id]+=outflow[id]-inflow[id];}
   if(depositedPayment)outflow[depositedPayment]++;
-  state.last={actor,type:action.type,inflow,outflow,text};
-  state.turn++;
+  state.last={actor,type:action.type,inflow,outflow,text,...(action.type==='craft'||action.type==='reserve'?{cardId:action.id}:{})};
   state.passes=action.type==='pass'?state.passes+1:0;
-  if((state.finishAt!==null&&state.turn>=state.finishAt)||state.passes===state.players.length||(!state.market.some(row=>row.length)&&!state.players.some(seat=>seat.held)))state.winners=rankGuild(state);
+  nextGuildTurn(state);
   return {state};
 }
 

@@ -1,7 +1,11 @@
 import { applyAction, createGame, engines, getPlayerView } from '../game/index.ts';
 import type { Color, GameAction, GameMode } from '../game/types.ts';
-import type { ActionReceipt, RoomMember, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
-import { advanceRoom, TURN_MS } from './room-lifecycle.ts';
+import { applyGuildAction, createGuild, guildRoomView, guildSeat } from '../game/gem-guild.ts';
+import type { GuildAction } from '../game/gem-guild.ts';
+import { GEM_IDS, GUILD_ID } from '../data/gem-guild.ts';
+import type { Gem } from '../data/gem-guild.ts';
+import type { ActionReceipt, RoomMember, RoomMode, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
+import { advanceRoom, storeGuild, TURN_MS } from './room-lifecycle.ts';
 
 const MAX_ROOM_PLAYERS = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -65,11 +69,14 @@ function playerName(value: unknown): string {
   if (!name || [...name].length > 32 || /[\u0000-\u001f\u007f]/.test(name)) fail(400, 'INVALID_NAME', 'Tên cần từ 1 đến 32 ký tự, không chứa ký tự điều khiển.');
   return name;
 }
-function validMode(value: unknown): GameMode {
-  if (typeof value !== 'string' || !Object.hasOwn(engines, value) || !engines[value as GameMode]) {
+function supportedMode(value: unknown): value is RoomMode {
+  return value===GUILD_ID||typeof value==='string'&&Object.hasOwn(engines,value)&&!!engines[value as GameMode];
+}
+function validMode(value: unknown): RoomMode {
+  if (!supportedMode(value)) {
     fail(422, 'MODE_UNAVAILABLE', 'Biến thể này chưa sẵn sàng cho phòng trực tuyến.');
   }
-  return value as GameMode;
+  return value;
 }
 function requestId(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]{8,100}$/.test(value)) fail(400, 'INVALID_ACTION_ID', 'Mỗi yêu cầu cần actionId duy nhất, từ 8 đến 100 ký tự.');
@@ -88,7 +95,7 @@ function memberFor(room: RoomRecord, tokenHash: string): RoomMember {
   return member;
 }
 function requireOpen(room:RoomRecord):void {
-  if(!Object.hasOwn(engines,room.mode)||!engines[room.mode]){
+  if(!supportedMode(room.mode)){
     fail(410,'ROOM_EXPIRED','Chế độ của phòng này đã được gỡ khỏi bàn chơi.');
   }
   if(room.closedAt!==undefined)fail(410,'ROOM_EXPIRED','Phòng đã đóng vì không có hoạt động trong 1 phút.');
@@ -100,6 +107,7 @@ function snapshot(room: RoomRecord, member: RoomMember, serverTime=Date.now()): 
     members: room.members.map(({ id, name, seat, ready, offline }) => ({ id, name, seat, ready, connected:!offline })),
     me: { id: member.id, seat: member.seat, isHost: member.id === room.hostId },
     view: room.game ? getPlayerView(room.game, member.seat) : null,
+    ...(room.guild?{guild:guildRoomView(room.guild,room.lastGameRevision)}:{}),
     createdAt: room.createdAt, updatedAt: room.updatedAt,
     serverTime, turnDeadline:room.turnDeadline, notice:room.notice,
   };
@@ -130,6 +138,37 @@ function gameAction(value: unknown, player: number): GameAction {
   const clean: Record<string, unknown> = { type, player };
   for (const key of allowed[type]) if (raw[key] !== undefined) clean[key] = raw[key];
   return clean as unknown as GameAction;
+}
+
+function guildAction(value:unknown):GuildAction {
+  const raw=object(value,'Hành động');
+  if('player' in raw)fail(403,'ACTOR_IS_SERVER_OWNED','Máy chủ tự xác định ghế của bạn.');
+  const fields=(...names:string[])=>{
+    if(Object.keys(raw).some(key=>key!=='type'&&!names.includes(key)))fail(400,'INVALID_ACTION_FIELD','Hành động có trường không được hỗ trợ.');
+  };
+  const stone=(value:unknown):Gem=>{
+    if(typeof value!=='string'||!GEM_IDS.includes(value as Gem))fail(400,'INVALID_GEM','Hãy chọn đá thường hợp lệ.');
+    return value as Gem;
+  };
+  const card=():string=>{
+    if(typeof raw.id!=='string'||raw.id.length<1||raw.id.length>80)fail(400,'INVALID_CARD','Mã lá bài không hợp lệ.');
+    return raw.id;
+  };
+  switch(raw.type){
+    case 'mine':
+      fields('gems');
+      if(!Array.isArray(raw.gems)||raw.gems.length<1||raw.gems.length>2)fail(400,'INVALID_GEM','Chọn một hoặc hai màu đá thường.');
+      return {type:'mine',gems:raw.gems.map(stone)};
+    case 'charge':
+      fields('give');
+      if(!Array.isArray(raw.give)||raw.give.length!==2)fail(400,'INVALID_GEM','Chọn hai đá để nạp năng lượng.');
+      return {type:'charge',give:[stone(raw.give[0]),stone(raw.give[1])]};
+    case 'trade': fields('give','take');return {type:'trade',give:stone(raw.give),take:stone(raw.take)};
+    case 'reserve': fields('id','deposit');return {type:'reserve',id:card(),deposit:stone(raw.deposit)};
+    case 'craft': fields('id');return {type:'craft',id:card()};
+    case 'pass': fields();return {type:'pass'};
+    default: fail(400,'INVALID_ACTION','Hành động không được hỗ trợ.');
+  }
 }
 
 export interface ApiOptions { now?: () => number; maxCasRetries?: number }
@@ -186,11 +225,13 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
     for (let attempt = 0; attempt < retries; attempt++) {
       const room = await load(code,tokenHash), member = memberFor(room, tokenHash);
       let action: GameAction | undefined;
+      let guildMove: GuildAction | undefined;
       let fingerprintInput: unknown;
       if (route === 'action') {
         if (!Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) fail(400, 'INVALID_REVISION', 'Hãy gửi expectedRevision của góc nhìn hiện tại.');
-        action = gameAction(body.action, member.seat);
-        fingerprintInput = [route, body.expectedRevision, action];
+        if(room.mode===GUILD_ID)guildMove=guildAction(body.action);
+        else action = gameAction(body.action, member.seat);
+        fingerprintInput = [route, body.expectedRevision, guildMove??action];
       } else if (route === 'ready') {
         if (typeof body.ready !== 'boolean') fail(400, 'INVALID_READY', 'Trạng thái sẵn sàng cần là true hoặc false.');
         fingerprintInput = [route, body.ready];
@@ -212,11 +253,23 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         if (room.status !== 'lobby') fail(409, 'GAME_ALREADY_STARTED', 'Phòng đã bắt đầu ván.', snapshot(room, member));
         if (room.members.length < 2) fail(409, 'NEED_MORE_PLAYERS', 'Cần ít nhất 2 người thật để bắt đầu.', snapshot(room, member));
         if (!room.members.every(m => m.ready)) fail(409, 'PLAYERS_NOT_READY', 'Tất cả người chơi, kể cả chủ phòng, cần bấm sẵn sàng.', snapshot(room, member));
-        next.game = createGame({ mode: room.mode, seed: randomHex(24), players: room.members.map(m => m.name), ...(room.round ? { dealer: room.round % room.members.length } : {}), custom: { sevenZero: room.mode === 'custom' } });
-        next.game.revision = room.lastGameRevision + 1;
-        next.lastGameRevision = next.game.revision;
         next.round++; next.status = 'playing';
+        const names=room.members.map(m=>m.name);
+        if(room.mode===GUILD_ID)storeGuild(next,createGuild(names,randomHex(24)));
+        else{
+          next.game = createGame({ mode: room.mode, seed: randomHex(24), players: names, ...(room.round ? { dealer: room.round % room.members.length } : {}), custom: { sevenZero: room.mode === 'custom' } });
+          next.game.revision = room.lastGameRevision + 1;
+          next.lastGameRevision = next.game.revision;
+        }
         next.turnDeadline=time+TURN_MS;
+      } else if (route === 'action' && guildMove) {
+        if(room.status!=='playing'||!room.guild)fail(409,'GAME_NOT_PLAYING','Phòng hiện không có ván đang chơi.',snapshot(room,member));
+        if(body.expectedRevision!==room.lastGameRevision)fail(409,'STALE_REVISION','Bàn đã thay đổi. Hãy chọn lại thao tác.',snapshot(room,member,now()));
+        if(guildSeat(room.guild)!==member.seat)fail(422,'ILLEGAL_ACTION','Chưa đến lượt bạn.',snapshot(room,member));
+        const result=applyGuildAction(room.guild,guildMove,room.guild.turn);
+        if(result.error)fail(422,'ILLEGAL_ACTION',result.error,snapshot(room,member));
+        storeGuild(next,result.state);
+        if(next.status==='playing')next.turnDeadline=time+TURN_MS;
       } else if (route === 'action') {
         if (room.status !== 'playing' || !room.game) fail(409, 'GAME_NOT_PLAYING', 'Phòng hiện không có ván đang chơi.', snapshot(room, member));
         if (body.expectedRevision !== room.game.revision) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member, now()));
@@ -234,6 +287,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         requireHost(room, member);
         if (room.status !== 'finished') fail(409, 'ROUND_NOT_FINISHED', 'Chờ ván hiện tại kết thúc trước khi mở ván mới.', snapshot(room, member));
         next.status = 'lobby'; next.game = null;
+        if(next.guild)next.guild=null;
         next.members.forEach((m,seat) => { m.ready = false; m.seat=seat; });
       } else fail(404, 'ENDPOINT_NOT_FOUND', 'Không có thao tác này.');
       actor.lastSeenAt=time; actor.offline=false;
@@ -250,7 +304,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/, '');
       if (request.method === 'GET' && path === '/api/rooms/modes') {
-        return json({ modes: Object.keys(engines).filter(mode => engines[mode as GameMode]).map(mode => ({ mode, minPlayers: 2, maxPlayers: MAX_ROOM_PLAYERS })) });
+        return json({ modes: [...Object.keys(engines),GUILD_ID].filter(supportedMode).map(mode => ({ mode, minPlayers: 2, maxPlayers: MAX_ROOM_PLAYERS })) });
       }
       if (request.method === 'POST') {
         const origin = request.headers.get('origin');

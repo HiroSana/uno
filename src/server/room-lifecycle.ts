@@ -2,6 +2,8 @@ import { applyAction, getPlayerView } from '../game/index.ts';
 import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts';
 import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
 import { FUSE_CATS } from '../data/fuse-cats.ts';
+import { forfeitGuildSeats, guildSeat, skipGuildTurn } from '../game/gem-guild.ts';
+import type { GuildState } from '../game/gem-guild.ts';
 import type { GameAction, GameState } from '../game/types.ts';
 import type { RoomMember, RoomRecord } from './types.ts';
 
@@ -19,6 +21,15 @@ function storeGame(room:RoomRecord, game:GameState):void {
   room.game=game;
   room.lastGameRevision=game.revision;
   if(game.phase==='round-over'||game.phase==='stalled'){
+    room.status='finished';
+    delete room.turnDeadline;
+  }
+}
+
+export function storeGuild(room:RoomRecord,guild:GuildState):void {
+  room.guild=guild;
+  room.lastGameRevision++;
+  if(guild.winners.length){
     room.status='finished';
     delete room.turnDeadline;
   }
@@ -63,7 +74,16 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     room.members.forEach((member,seat)=>{member.seat=seat;});
     return;
   }
-  if(room.status!=='playing'||!room.game)return;
+  if(room.status!=='playing')return;
+  if(room.guild){
+    if(!room.members.length){room.guild=null;room.status='lobby';delete room.turnDeadline;return;}
+    const seats=new Set(members.map(member=>member.seat));
+    const current=guildSeat(room.guild);
+    storeGuild(room,forfeitGuildSeats(room.guild,seats));
+    if(room.status==='playing'&&seats.has(current))room.turnDeadline=at+TURN_MS;
+    return;
+  }
+  if(!room.game)return;
 
   let game=room.game;
   const departedSeats=new Set(members.map(member=>member.seat));
@@ -133,12 +153,13 @@ export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string)
     if(expireAt<=event){
       next.closedAt=event;
       next.game=null;
+      if(next.guild)next.guild=null;
       delete next.turnDeadline;
       break;
     }
-    if(next.status==='playing'&&next.game&&next.turnDeadline!==undefined&&next.turnDeadline<=event){
-      const game=skipTimedTurn(next.game);
-      storeGame(next,game);
+    if(next.status==='playing'&&next.turnDeadline!==undefined&&next.turnDeadline<=event){
+      if(next.guild)storeGuild(next,skipGuildTurn(next.guild));
+      else if(next.game)storeGame(next,skipTimedTurn(next.game));
       if(next.status==='playing')next.turnDeadline=event+TURN_MS;
     }
   }

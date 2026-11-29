@@ -18,7 +18,8 @@ import { GameHub } from './ui/GameHub.tsx';
 import { FuseHome, FuseTable } from './ui/FuseCats.tsx';
 import { FuseDrawTable } from './ui/FuseDrawTable.tsx';
 import { GemGuild } from './ui/GemGuild.tsx';
-import { GUILD_ID } from './data/gem-guild.ts';
+import { GUILD_ID, GUILD_TITLE } from './data/gem-guild.ts';
+import { guildSeat } from './game/gem-guild.ts';
 import { FUSE_CATS, FUSE_TITLE } from './data/fuse-cats.ts';
 import { PRESETS, PRESET_TIPS, getPreset } from './data/presets.ts';
 import { catalog } from './data/catalog.ts';
@@ -116,7 +117,7 @@ export default function App(){
   const completed=!!view&&(view.phase==='round-over'||view.phase==='stalled');
   const reveal=!!view?.challengeReveal&&!revealDismissed;
 
-  useEffect(()=>{if(initialScreen()!=='guild'&&new URLSearchParams(location.search).get('room'))setModal('online');},[]);
+  useEffect(()=>{if(new URLSearchParams(location.search).get('room'))setModal('online');},[]);
   useEffect(()=>{
     const query=matchMedia('(prefers-reduced-motion: reduce)');
     const change=(event:MediaQueryListEvent)=>setSystemReduced(event.matches);
@@ -125,7 +126,7 @@ export default function App(){
   },[]);
   useEffect(()=>{
     const client=remote.current;
-    if(!client||!room||!['room','game'].includes(screen))return;
+    if(!client||!room||!['room','game','guild'].includes(screen))return;
     let active=true, inFlight=false, failures=0, timer:ReturnType<typeof setTimeout>|undefined;
     const isActive=()=>active&&remote.current===client;
     const poll=async()=>{
@@ -149,7 +150,8 @@ export default function App(){
         }
         if(isActive()&&!document.hidden){
           const snapshot=client.snapshot;
-          const waiting=snapshot?.status==='playing'&&snapshot.view?.current!==snapshot.me.seat;
+          const turnSeat=snapshot?.guild?guildSeat(snapshot.guild):snapshot?.view?.current;
+          const waiting=snapshot?.status==='playing'&&turnSeat!==snapshot.me.seat;
           const interval=waiting?400:950;
           const delay=failures?Math.min(4000,500*2**Math.min(failures,3)):Math.max(120,interval-(performance.now()-started));
           timer=setTimeout(()=>void poll(),delay);
@@ -203,13 +205,16 @@ export default function App(){
 
   function receiveRoom(next:RoomSnapshot){
     const old=latestRoom.current;if(old&&old.code===next.code&&next.version<=old.version)return;
-    latestRoom.current=next;setRoom(next);
+    const guild=old?.code===next.code&&old.guild?.revision===next.guild?.revision?old.guild:next.guild;
+    const snapshot=guild?{...next,guild}:next;
+    latestRoom.current=snapshot;setRoom(snapshot);
+    if(next.mode===GUILD_ID)setView(null);
     if(next.view&&(!old?.view||next.view.revision!==old.view.revision||next.round!==old.round)){
       setView(next.view);
       if(old?.view?.current!==next.view.current||next.view.current!==next.view.me)setSelected(null);
     }
-    if(old&&next.status==='lobby'&&next.notice&&next.notice.version!==old.notice?.version)setToast(next.notice.text);
-    if(old?.status!==next.status){if(next.status==='lobby')setScreen('room');else if(next.view)setScreen('game');}
+    if(old&&(next.status==='lobby'||next.mode===GUILD_ID)&&next.notice&&next.notice.version!==old.notice?.version)setToast(next.notice.text);
+    if(old?.status!==next.status){if(next.status==='lobby')setScreen('room');else if(next.guild)setScreen('guild');else if(next.view)setScreen('game');}
   }
   function exitEndedRoom(error:RoomError){
     goHome();
@@ -218,7 +223,15 @@ export default function App(){
   }
   function connectRoom(client:RoomClient){
     remote.current=client;latestRoom.current=null;setOnlineBusy(false);setPendingAction(null);setModal(null);setSelected(null);setUnoArmed(false);setRevealDismissed(false);setOnlineConnected(true);
-    if(client.snapshot){receiveRoom(client.snapshot);setScreen(client.snapshot.view?'game':'room');}window.scrollTo(0,0);
+    if(client.snapshot){
+      const next=client.snapshot;
+      if(next.mode===GUILD_ID){
+        const url=new URL(location.href);url.searchParams.set('game',GUILD_ID);url.searchParams.set('room',next.code);url.hash='';
+        window.history.replaceState(null,'',url);
+      }
+      receiveRoom(next);setScreen(next.guild?'guild':next.view?'game':'room');
+    }
+    window.scrollTo(0,0);
   }
   async function mutateRoom(action:string,body:Record<string,unknown>={}){
     const client=remote.current;if(!client||onlineBusy||client.hasPendingMutation)return;setOnlineBusy(true);
@@ -307,18 +320,27 @@ export default function App(){
     const mode=latestRoom.current?.mode??(screen==='game'?view?.mode:undefined);
     session.current?.save();cacheSave(session.current?.config.mode);
     remote.current=null;latestRoom.current=null;setRoom(null);setOnlineBusy(false);setPendingAction(null);if(wasOnline)setView(null);
-    setScreen(mode===FUSE_CATS||screen==='fuse-home'?'fuse-home':'home');setModal(null);setSelected(null);
+    if(mode===GUILD_ID||screen==='guild'){
+      const url=new URL(location.href);url.searchParams.delete('room');url.searchParams.set('game',GUILD_ID);
+      window.history.replaceState(null,'',url);setScreen('guild');
+    }else setScreen(mode===FUSE_CATS||screen==='fuse-home'?'fuse-home':'home');
+    setModal(null);setSelected(null);
   }
   function showRules(mode:GameMode){setRuleMode(mode);setModal('rules');}
   function setMode(mode:GameMode){const p=getPreset(mode);setConfig(c=>({...c,mode,seats:Math.min(c.seats,p.max),goal:c.goal?(p.matchTarget||500):0}));}
   const hand=view?(sortHand?[...view.hand].sort((a,b)=>a.face.color.localeCompare(b.face.color)||a.face.kind.localeCompare(b.face.kind)||(a.face.value||0)-(b.face.value||0)):view.hand):[];
   const roomLobby=screen==='room'&&room?<RoomLobby room={room} reducedMotion={preferences.reducedMotion} connected={onlineConnected} busy={onlineBusy} onMutate={(a,b)=>void mutateRoom(a,b)} onHome={goHome} onToast={setToast}/>:null;
   const CatTable=view?.kitchen?FuseDrawTable:FuseTable;
+  const guildRoom=room?.guild?room:undefined;
+  const defaultRoomMode=screen==='guild'?GUILD_ID:screen==='fuse-home'?FUSE_CATS:config.mode;
   const className=`app ${preferences.reducedMotion?'reduced-motion':''} ${preferences.highContrast?'high-contrast':''} ${preferences.colorSymbols?'':'hide-color-symbols'}`;
 
   return <div className={className} data-theme={preferences.theme} data-effects={preferences.effects} style={{'--card-flight-duration':`${cardTiming.duration}ms`,'--card-impact-delay':`${cardTiming.impact}ms`} as CSSProperties} onClickCapture={()=>unlockSound(preferences.sound)}>
     {!preferences.reducedMotion&&preferences.effects==='fire'&&<ActionSparks/>}
-    {screen==='platform'?<GameHub brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')}/>:screen==='guild'?<GemGuild brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} motion={motion}/>:screen==='fuse-home'?<FuseHome
+    {screen==='platform'?<GameHub brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')}/>:screen==='guild'?<GemGuild key={guildRoom?`${guildRoom.code}:${guildRoom.round}`:'local'} brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} motion={motion}
+      onOnline={()=>setModal('online')} room={guildRoom} connected={onlineConnected} busy={onlineBusy} onLeave={goHome}
+      onRemoteMove={action=>{if(guildRoom?.guild)void mutateRoom('action',{action,expectedRevision:guildRoom.guild.revision});}}
+      onRematch={()=>{if(guildRoom?.me.isHost)void mutateRoom('rematch');else setScreen('room');}}/>:screen==='fuse-home'?<FuseHome
       brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} onOnline={()=>setModal('online')}
       onSolo={seats=>start({mode:FUSE_CATS,seats,difficulty:'normal',goal:0,seed:''})}
       onResume={savedFuse?()=>resume(FUSE_CATS):undefined}/>:screen==='game'&&view?.mode===FUSE_CATS?<CatTable
@@ -327,7 +349,7 @@ export default function App(){
       onHome={goHome} onSettings={()=>setModal('settings')} onAgain={()=>{
         if(room){if(room.me.isHost)void mutateRoom('rematch');else setScreen('room');}
         else start({...config,seed:''});
-      }}/>:screen==='room'&&room?.mode===FUSE_CATS?<>
+      }}/>:screen==='room'&&(room?.mode===FUSE_CATS||room?.mode===GUILD_ID)?<>
       <header className="site-header"><Brand href={location.pathname}/><div className="header-actions"><button className="text-button" onClick={goHome}>Về sân chơi</button><button className="icon-button" onClick={()=>setModal('settings')} aria-label="Cài đặt"><Icon name="settings"/></button></div></header>
       {roomLobby}
     </>:screen!=='game'?<>
@@ -358,7 +380,7 @@ export default function App(){
     </>}
 
     {modal==='backs'&&view&&<Modal title="Mặt còn lại trên tay bạn." kicker="XEM TRƯỚC KHI TUNG FLIP" wide onClose={()=>setModal(null)}><p className="rules-intro">Mỗi cặp bên dưới là hai mặt của cùng một lá. Mặt đang úp ra ngoài cũng là mặt đối thủ nhìn thấy.</p><div className="own-card-pairs">{view.hand.filter(c=>c.back).map(c=><div key={c.id}><div><CardArt face={c.face}/><small>Đang chơi</small></div><span>⇄</span><div><CardArt face={c.back}/><small>Sau khi lật</small></div></div>)}</div></Modal>}
-    {modal==='online'&&<Modal title={screen==='fuse-home'?`Phòng ${FUSE_TITLE}`:'Hội bạn đã đủ chưa?'} kicker="CHƠI CÙNG NHAU QUA PHÒNG RIÊNG" onClose={()=>setModal(null)}><OnlineSetup defaultMode={screen==='fuse-home'?FUSE_CATS:config.mode} onConnect={connectRoom} onEnded={exitEndedRoom}/></Modal>}
+    {modal==='online'&&<Modal title={defaultRoomMode===GUILD_ID?`Phòng ${GUILD_TITLE}`:screen==='fuse-home'?`Phòng ${FUSE_TITLE}`:'Hội bạn đã đủ chưa?'} kicker="CHƠI CÙNG NHAU QUA PHÒNG RIÊNG" onClose={()=>setModal(null)}><OnlineSetup defaultMode={defaultRoomMode} onConnect={connectRoom} onEnded={exitEndedRoom}/></Modal>}
     {modal==='setup'&&<Modal title="Một ván theo ý bạn." kicker="CHỌN LUẬT. CHỌN ĐỐI THỦ. VÀO BÀN." wide onClose={()=>setModal(null)}><div className="setup-modes">{PRESETS.map(p=><button className={config.mode===p.id?'selected':''} onClick={()=>setMode(p.id)} key={p.id} style={{'--accent':p.color} as CSSProperties}><span>{p.symbol}</span><strong>{p.name}</strong><small>{p.adapted?'Chuyển thể web':p.id==='custom'?'Luật nhà':'Luật đã xác minh'}</small>{config.mode===p.id&&<Icon name="check" size={16}/>}</button>)}</div><div className="setup-body"><div className="setup-summary"><PresetArt mode={config.mode}/><span className="eyebrow">{getPreset(config.mode).kicker}</span><h3>{getPreset(config.mode).name}</h3><p>{getPreset(config.mode).detail}</p><div className="summary-chips"><span>{getPreset(config.mode).cards} lá bài</span><span>{getPreset(config.mode).deal||7} lá khởi đầu</span><span>Tự lưu</span></div><button className="text-button" onClick={()=>showRules(config.mode)}><Icon name="book" size={17}/> Đọc luật đầy đủ</button></div><div className="setup-options"><fieldset><legend>Số người trên bàn <span>Bao gồm bạn</span></legend><div className="segmented seat-options">{Array.from({length:getPreset(config.mode).max-getPreset(config.mode).min+1},(_,i)=>i+getPreset(config.mode).min).map(n=><button className={config.seats===n?'active':''} onClick={()=>setConfig(c=>({...c,seats:n}))} key={n}>{n} người</button>)}</div></fieldset><fieldset><legend>Độ khó của bot</legend><div className="difficulty-options">{DIFFICULTIES.map(d=><button className={config.difficulty===d.id?'active':''} onClick={()=>setConfig(c=>({...c,difficulty:d.id}))} key={d.id}><span className="radio-dot"/><span><strong>{d.name}</strong><small>{d.detail}</small></span></button>)}</div></fieldset><fieldset><legend>Chơi đến khi nào?</legend><div className="segmented"><button className={config.goal===0?'active':''} onClick={()=>setConfig(c=>({...c,goal:0}))}>Một ván nhanh</button><button className={config.goal>0?'active':''} onClick={()=>setConfig(c=>({...c,goal:getPreset(c.mode).matchTarget||500}))}>Tranh tài {getPreset(config.mode).matchTarget||500} điểm</button></div></fieldset><details className="advanced-settings"><summary>Seed để chơi lại cùng cách chia</summary><label><span>Để trống để tạo ván mới</span><input value={config.seed} maxLength={100} placeholder="Ví dụ: boardgems-cuoi-tuan" onChange={e=>setConfig(c=>({...c,seed:e.target.value}))}/></label></details></div></div>{getPreset(config.mode).adaptation&&<div className="adaptation-notice"><Icon name="info" size={20}/><p><strong>Về bản chuyển thể này.</strong> {getPreset(config.mode).adaptation}</p></div>}{config.mode==='custom'&&<div className="adaptation-notice"><Icon name="info" size={20}/><p>Quy ước web cho 7–0: đổi/chuyển tay bài trước khi xét thắng; người nhận tay rỗng thắng. Tay mới còn một lá cần hô UNO. Không bật cộng dồn, jump-in hay rút liên tục.</p></div>}<div className="modal-footer"><span><Icon name="people" size={18}/> Bạn + {config.seats-1} bot · {getPreset(config.mode).name}</span><button className="button primary" onClick={()=>start(config)}><Icon name="play" size={18}/> Vào bàn thôi</button></div></Modal>}
     {modal==='settings'&&<Modal title="Tùy chỉnh bàn chơi" onClose={()=>setModal(null)}><TableCustomization preferences={preferences} onChange={patch=>setPreferences(current=>({...current,...patch}))}/><div className="settings-list"><Toggle checked={preferences.sound} onChange={v=>{setPreferences(p=>({...p,sound:v}));sound('card',v);}} title="Âm thanh bàn chơi" description="Tiếng đánh bài, hô UNO và chiến thắng."/><Toggle checked={preferences.reducedMotion} onChange={v=>setPreferences(p=>({...p,reducedMotion:v}))} title="Giảm chuyển động" description="Giảm hiệu ứng, giữ nguyên nhịp xử lý luật."/><Toggle checked={preferences.colorSymbols} onChange={v=>setPreferences(p=>({...p,colorSymbols:v}))} title="Ký hiệu phân biệt màu" description="Chấm, hình thoi, tam giác và hình vuông trên lá."/><Toggle checked={preferences.highContrast} onChange={v=>setPreferences(p=>({...p,highContrast:v}))} title="Tương phản cao" description="Làm rõ chữ, viền bài và nút thao tác."/></div><div className="settings-preview"><CardArt face={{color:'red',kind:'number',value:7}} small/><CardArt face={{color:'yellow',kind:'number',value:5}} small/><CardArt face={{color:'green',kind:'skip'}} small/><CardArt face={{color:'blue',kind:'reverse'}} small/><span>Mỗi màu có một dấu hiệu riêng.</span></div><p className="modal-note">Cài đặt được nhớ trên trình duyệt này. {isOnline?'Phòng bạn bè tiếp tục theo lượt của mọi người.':'Ván đấu với bot tạm dừng khi bạn mở cửa sổ này.'}</p></Modal>}
     {modal==='rules'&&<Modal title={`Luật ${getPreset(ruleMode).name}`} kicker={getPreset(ruleMode).tag} wide onClose={()=>setModal(null)}><p className="rules-intro">{getPreset(ruleMode).detail}</p><ol className="rules-list">{ruleItems.map((text,i)=><li key={i}><span>{String(i+1).padStart(2,'0')}</span><p>{text}</p></li>)}</ol>{getPreset(ruleMode).adaptation&&<div className="adaptation-notice"><Icon name="info"/><p>{getPreset(ruleMode).adaptation}</p></div>}<div className="source-row"><Icon name="book"/><a href={getPreset(ruleMode).source} target="_blank" rel="noreferrer">Mở tài liệu luật chính thức Mattel</a><span>Kiểm tra 28/11/2026</span></div>{ruleMode==='classic'&&<p className="modal-note">Ấn bản 41940 · 108 lá. Quy tắc hai người được đối chiếu thêm với <a href="https://service.mattel.com/instruction_sheets/53641.pdf" target="_blank" rel="noreferrer">hướng dẫn Mattel 53641</a>. Cộng dồn +2 và Wild +4 là luật nhà của Boardgems.</p>}<div className="modal-footer"><span>Có thể xem lại luật bất cứ lúc nào.</span><button className="button primary" onClick={()=>setModal(null)}>Đã hiểu</button></div></Modal>}

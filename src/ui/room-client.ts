@@ -1,5 +1,6 @@
 import type { RoomSnapshot } from '../server/types.ts';
-import type { GameAction, GameMode } from '../game/types.ts';
+import type { GameAction } from '../game/types.ts';
+import type { RoomMode } from '../server/types.ts';
 
 interface Credentials {code:string;token:string;name:string;}
 interface PendingRequest {path:string;body:Record<string,unknown>;}
@@ -48,7 +49,7 @@ export class RoomClient {
       localStorage.setItem(`${CREDENTIAL_KEY}.${credentials.code}`,saved);
     }catch{}
   }
-  static async create(name:string,mode:GameMode){
+  static async create(name:string,mode:RoomMode){
     const data=await request('/api/rooms',undefined,{name,mode});
     const client=new RoomClient({code:data.room.code,token:data.token!,name});client.snapshot=data.room;return client;
   }

@@ -8,6 +8,8 @@ import type { ActionReceipt, RoomRecord, RoomSnapshot, RoomStore } from '../src/
 import type { CardFace, GameAction, GameState, PlayerView } from '../src/game/types.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
 import { FUSE_CATS } from '../src/data/fuse-cats.ts';
+import { GUILD_ID } from '../src/data/gem-guild.ts';
+import { guildSeat } from '../src/game/gem-guild.ts';
 import { createWorker } from '../src/server/worker.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -64,6 +66,99 @@ function assertPrivate(room: RoomSnapshot, tokens: string[]) {
   for (const player of room.view?.players ?? []) assert.equal('hand' in player, false);
   if (room.view?.pending) for (const key of ['guilty', 'reveal']) assert.equal(key in room.view.pending, false);
 }
+
+test('Guild rooms synchronize four seats, reject foreign moves and apply a retry only once',async()=>{
+  const s=await setup(GUILD_ID,4);
+  const path=`/${s.code}`;
+  try{
+    assert.equal((await s.call(`${path}/join`,'POST',{name:'Khách thứ năm'})).data.code,'ROOM_FULL');
+    const started=await start(s);
+    assert.equal(started.mode,GUILD_ID);
+    assert.equal(started.view,null);
+    assert.ok(started.guild);
+    assert.equal('decks' in started.guild,false);
+    assert.deepEqual(started.guild.deckCounts,[8,9,10]);
+    assertPrivate(started,s.tokens);
+    const mine={type:'mine',gems:['ruby','jade']};
+    const body={actionId:actionId(),expectedRevision:started.guild.revision,action:mine};
+    assert.equal((await s.call(`${path}/action`,'POST',body,s.tokens[1])).data.code,'ILLEGAL_ACTION');
+    assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{...mine,player:0}},s.tokens[0])).data.code,'ACTOR_IS_SERVER_OWNED');
+    assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{type:'mine',gems:['energy']}},s.tokens[0])).data.code,'INVALID_GEM');
+    const submitMine=()=>s.call(`${path}/action`,'POST',body,s.tokens[0]);
+    const duplicate=await Promise.all([submitMine(),submitMine()]);
+    assert.ok(duplicate.every(reply=>reply.status===200));
+    assert.equal(duplicate.filter(reply=>reply.data.duplicate).length,1);
+    const observed=(await s.call(path,'GET',undefined,s.tokens[3])).data.room!;
+    assert.equal(observed.guild!.turn,1);
+    assert.equal(observed.guild!.players[0].gems.ruby,1);
+    assert.equal(observed.guild!.stock.ruby,started.guild.stock.ruby-1);
+    assert.equal((await s.call(`${path}/action`,'POST',{...body,actionId:actionId()},s.tokens[0])).data.code,'STALE_REVISION');
+    let cursor=observed.guild!;
+    for(let i=1;i<=3;i++){
+      const response=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:cursor.revision,action:{type:'pass'}},s.tokens[i]);
+      assert.equal(response.status,200);cursor=response.data.room!.guild!;
+    }
+    const card=cursor.market[0][0];
+    const hold=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:cursor.revision,action:{type:'reserve',id:card,deposit:'jade'}},s.tokens[0]);
+    assert.equal(hold.status,200);
+    assert.equal(hold.data.room!.guild!.players[0].held?.id,card);
+    assert.equal(hold.data.room!.guild!.market[0].includes(card),false);
+    const rejoined=await s.call(`${path}/reconnect`,'POST',{},s.tokens[0]);
+    assert.deepEqual(rejoined.data.room!.guild,hold.data.room!.guild);
+  }finally{s.sqlite.close();}
+});
+
+test('Guild timeout skips a turn, and absence restores a departed seat’s stones to the bank',async()=>{
+  let time=100_000;
+  const s=await setup(GUILD_ID,3,undefined,()=>time);
+  const path=`/${s.code}`;
+  const poll=(seat:number)=>s.call(path,'GET',undefined,s.tokens[seat]);
+  try{
+    const started=await start(s);
+    const mine=async(seat:number,revision:number,gems:string[])=>s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action:{type:'mine',gems}},s.tokens[seat]);
+    const first=await mine(0,started.guild!.revision,['ruby']);
+    const second=await mine(1,first.data.room!.guild!.revision,['sapphire','amber']);
+    assert.equal(second.status,200);
+    time+=10_000;
+    const timeout=await poll(0);await poll(2);
+    assert.equal(guildSeat(timeout.data.room!.guild!),0);
+    assert.match(timeout.data.room!.guild!.last!.text,/hết giờ/);
+    assert.equal(timeout.data.room!.guild!.stock.sapphire,started.guild!.stock.sapphire-1);
+    time+=20_000;
+    const departed=await poll(1);
+    assert.equal(departed.data.code,'PLAYER_KICKED');
+    const remaining=(await poll(2)).data.room!;
+    assert.equal(remaining.status,'playing');
+    assert.equal(remaining.guild!.players[1].forfeited,true);
+    assert.equal(remaining.guild!.stock.sapphire,started.guild!.stock.sapphire);
+    assert.notEqual(guildSeat(remaining.guild!),1);
+  }finally{s.sqlite.close();}
+});
+
+test('Guild match completes and rematches with a fresh market and a later revision',async()=>{
+  const s=await setup(GUILD_ID,2);
+  const path=`/${s.code}`;
+  try{
+    let room=await start(s);
+    for(let i=0;i<2;i++){
+      const reply=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:room.guild!.revision,action:{type:'pass'}},s.tokens[i]);
+      assert.equal(reply.status,200);room=reply.data.room!;
+    }
+    assert.equal(room.status,'finished');
+    assert.deepEqual(room.guild!.winners,[0,1]);
+    assert.equal(room.turnDeadline,undefined);
+    const revision=room.guild!.revision;
+    const rematch=await s.call(`${path}/rematch`,'POST',{actionId:actionId()},s.tokens[0]);
+    assert.equal(rematch.data.room!.status,'lobby');
+    assert.equal(rematch.data.room!.guild,undefined);
+    room=await start(s);
+    assert.equal(room.round,2);
+    assert.ok(room.guild!.revision>revision);
+    assert.equal(room.guild!.turn,0);
+    const stale=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action:{type:'mine',gems:['ruby']}},s.tokens[0]);
+    assert.equal(stale.data.code,'STALE_REVISION');
+  }finally{s.sqlite.close();}
+});
 
 test('Server advances an expired turn exactly once even when players poll concurrently', async () => {
   let time=100_000;

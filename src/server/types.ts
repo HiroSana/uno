@@ -1,4 +1,8 @@
 import type { GameMode, GameState, PlayerView } from '../game/types.ts';
+import type { GuildRoomView, GuildState } from '../game/gem-guild.ts';
+import type { GUILD_ID } from '../data/gem-guild.ts';
+
+export type RoomMode=GameMode|typeof GUILD_ID;
 
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 export interface RoomMember {
@@ -14,7 +18,7 @@ export interface RoomMember {
 export interface RoomRecord {
   schema: 1;
   code: string;
-  mode: GameMode;
+  mode: RoomMode;
   version: number;
   status: RoomStatus;
   hostId: string;
@@ -23,6 +27,7 @@ export interface RoomRecord {
   /** Never reset this counter on a rematch: old requests must remain stale. */
   lastGameRevision: number;
   game: GameState | null;
+  guild?: GuildState | null;
   createdAt: number;
   updatedAt: number;
   lastActivityAt?: number;
@@ -49,7 +54,7 @@ export interface PublicRoomMember {
 /** The only room representation permitted over the network. */
 export interface RoomSnapshot {
   code: string;
-  mode: GameMode;
+  mode: RoomMode;
   status: RoomStatus;
   version: number;
   round: number;
@@ -59,6 +64,7 @@ export interface RoomSnapshot {
   members: PublicRoomMember[];
   me: { id: string; seat: number; isHost: boolean };
   view: PlayerView | null;
+  guild?: GuildRoomView;
   createdAt: number;
   updatedAt: number;
   serverTime?: number;
