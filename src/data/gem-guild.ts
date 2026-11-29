@@ -4,6 +4,7 @@ export const GUILD_TARGET=13;
 export const BAG_LIMIT=8;
 export const REBATE_LIMIT=3;
 export const MINE_LIMIT=2;
+export const ENERGY_SUPPLY=3;
 export const GUILD_TIERS=[
   {id:0,name:'Thủ công',slots:4,focus:'Xây giảm giá'},
   {id:1,name:'Tinh xảo',slots:3,focus:'Giảm giá và điểm'},
@@ -17,8 +18,14 @@ export const GEMS=[
 ] as const;
 export type Gem=typeof GEMS[number]['id'];
 export type Gems=Record<Gem,number>;
+export const ENERGY={id:'energy',name:'Đá Năng Lượng',symbol:'ϟ',color:'#d7a6ff'} as const;
+export const STONES=[...GEMS,ENERGY] as const;
+export type StoneId=typeof STONES[number]['id'];
+export type Wallet=Record<StoneId,number>;
 export const GEM_IDS=GEMS.map(gem=>gem.id);
+export const GEM_PAIRS=GEM_IDS.flatMap((first,index)=>GEM_IDS.slice(index+1).map(second=>[first,second] as const));
 export const emptyGems=():Gems=>({ruby:0,jade:0,sapphire:0,amber:0});
+export const emptyWallet=():Wallet=>({...emptyGems(),energy:0});
 export const sumGems=(gems:Gems)=>GEMS.reduce((total,{id})=>total+gems[id],0);
 
 const groups=[
@@ -36,9 +43,10 @@ export const GUILD_CARDS:GuildCard[]=GEM_IDS.flatMap((gem,group)=>groups[group].
 }));
 export const CARD_BY_ID=new Map(GUILD_CARDS.map(card=>[card.id,card]));
 export const GUILD_RULES=[
-  `Mỗi lượt thực hiện một hành động. Khi lấy đá, chọn tối đa ${MINE_LIMIT} màu bất kỳ còn trong kho và lấy một viên mỗi màu. Túi chứa tối đa ${BAG_LIMIT} viên, tính cả viên đặt cọc.`,
-  'Đặt cọc một viên để giữ riêng một thẻ. Viên cọc sẽ thanh toán nếu còn thiếu đúng màu, hoặc về lại túi khi bạn mua thẻ đã giữ.',
+  `Mỗi lượt thực hiện một hành động. Khi lấy đá, chọn tối đa ${MINE_LIMIT} màu thường còn trong kho và lấy một viên mỗi màu. Túi chứa tối đa ${BAG_LIMIT} viên, tính cả viên đặt cọc và Đá Năng Lượng.`,
+  'Đặt cọc một viên thường để giữ riêng một thẻ. Viên cọc sẽ thanh toán nếu còn thiếu đúng màu, hoặc về lại túi khi bạn mua thẻ đã giữ.',
   'Mua thẻ bằng số đá còn thiếu sau khi trừ giảm giá. Thẻ mua xong cộng điểm và giảm chi phí cùng màu cho các lần sau. Mỗi màu giảm tối đa 3 viên.',
+  `Đổi hai viên thường khác màu trong túi để lấy một Đá Năng Lượng. Kho có ${ENERGY_SUPPLY} viên. Khi mua, hệ thống dùng đá đúng màu trước, rồi dùng mỗi viên năng lượng để bù một viên còn thiếu.`,
   'Chợ có ba tầng mở cùng lúc. Thẻ Thủ công giúp tích giảm giá. Tinh xảo có giá và điểm cao hơn. Kiệt tác cho nhiều điểm nhất.',
   'Có thể đổi một viên trong túi lấy một viên khác màu từ kho. Nếu không muốn đi, chọn qua lượt.',
   `Khi một người đạt ${GUILD_TARGET} điểm, chơi hết vòng để mọi người có cùng số lượt. Điểm cao nhất thắng. Nếu bằng điểm, hội có nhiều màu giảm giá hơn thắng. Hai hội vẫn bằng nhau sẽ đồng hạng.`,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARD_BY_ID, GEM_IDS, GUILD_CARDS, GUILD_TARGET } from '../src/data/gem-guild.ts';
-import type { Gem } from '../src/data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GUILD_CARDS, GUILD_TARGET } from '../src/data/gem-guild.ts';
+import type { StoneId } from '../src/data/gem-guild.ts';
 import { applyGuildAction, bagSize, createGuild, miningCapacity, quoteGuildCard } from '../src/game/gem-guild.ts';
 import type { GuildAction, GuildState } from '../src/game/gem-guild.ts';
 
@@ -9,6 +9,7 @@ function act(state:GuildState,action:GuildAction) {
   const result=applyGuildAction(state,action,state.turn);
   assert.equal(result.error,undefined);
   for(const gem of GEM_IDS)assert.equal(result.state.stock[gem]+result.state.players.reduce((total,player)=>total+player.gems[gem]+Number(player.held?.deposit===gem),0),state.players.length+3);
+  assert.equal(result.state.stock.energy+result.state.players.reduce((total,player)=>total+player.gems.energy,0),ENERGY_SUPPLY);
   return result.state;
 }
 
@@ -23,7 +24,7 @@ function market(state:GuildState,id:string) {
   return card;
 }
 
-function fund(state:GuildState,seat:number,color:Gem,count:number) {
+function fund(state:GuildState,seat:number,color:StoneId,count:number) {
   state.players[seat].gems[color]+=count;state.stock[color]-=count;
 }
 
@@ -40,6 +41,52 @@ test('Any two stocked colors can be collected once, with no duplicate color or s
   assert.equal(applyGuildAction(state,{type:'mine',gems:['ruby','jade','sapphire']},state.turn).state,state);
   fund(state,0,'amber',state.stock.amber);
   assert.equal(applyGuildAction(state,{type:'mine',gems:['amber']},state.turn).state,state);
+});
+
+test('Charging returns two different basic stones and takes one energy stone from the shared supply',()=>{
+  const initial=createGuild(['Một','Hai'],'energy');
+  fund(initial,0,'ruby',3);
+  fund(initial,0,'jade',4);
+  fund(initial,0,'energy',1);
+  assert.equal(bagSize(initial.players[0]),BAG_LIMIT);
+  assert.equal(miningCapacity(initial.players[0]),0);
+  assert.equal(applyGuildAction(initial,{type:'charge',give:['ruby','ruby']},0).state,initial);
+  assert.equal(applyGuildAction(initial,{type:'charge',give:['jade','amber']},0).state,initial);
+  const charged=act(initial,{type:'charge',give:['ruby','jade']});
+  assert.equal(charged.players[0].gems.energy,2);
+  assert.equal(charged.stock.energy,ENERGY_SUPPLY-2);
+  assert.equal(charged.stock.ruby,initial.stock.ruby+1);
+  assert.equal(charged.stock.jade,initial.stock.jade+1);
+  assert.equal(charged.last!.inflow.energy,1);
+  assert.equal(bagSize(charged.players[0]),BAG_LIMIT-1);
+  fund(charged,1,'energy',charged.stock.energy);
+  fund(charged,1,'amber',1);
+  fund(charged,1,'sapphire',1);
+  assert.equal(applyGuildAction(charged,{type:'charge',give:['amber','sapphire']},charged.turn).state,charged);
+});
+
+test('Energy pays only shortages after the discount, deposit and available matching stones',()=>{
+  const initial=createGuild(['Một','Hai'],'wild-energy');
+  const card=market(initial,'ruby-5');
+  fund(initial,0,'jade',2);
+  fund(initial,0,'sapphire',1);
+  fund(initial,0,'energy',1);
+  initial.players[0].discount.sapphire=1;
+  let state=act(initial,{type:'reserve',id:card.id,deposit:'jade'});
+  state=act(state,{type:'mine',gems:['ruby']});
+  const quote=quoteGuildCard(state.players[0],card);
+  assert.equal(quote.credit,'jade');
+  assert.equal(quote.energyCost,2);
+  assert.equal(quote.affordable,false);
+  assert.equal(applyGuildAction(state,{type:'craft',id:card.id},state.turn).state,state);
+  fund(state,0,'energy',2);
+  state=act(state,{type:'craft',id:card.id});
+  assert.equal(state.players[0].gems.energy,1);
+  assert.equal(state.stock.energy,ENERGY_SUPPLY-1);
+  assert.equal(state.players[0].gems.jade,0);
+  assert.equal(state.players[0].gems.sapphire,0);
+  assert.equal(state.last!.outflow.energy,2);
+  assert.equal(state.last!.outflow.jade,2);
 });
 
 test('All three tiers open together, with distinct starter colors and more points in masterpieces',()=>{

@@ -1,13 +1,13 @@
-import { BAG_LIMIT, CARD_BY_ID, GEM_IDS, GEMS, GUILD_CARDS, GUILD_TARGET, GUILD_TIERS, MINE_LIMIT, REBATE_LIMIT, emptyGems, sumGems } from '../data/gem-guild.ts';
-import type { Gem, Gems, GuildCard } from '../data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GEMS, GUILD_CARDS, GUILD_TARGET, GUILD_TIERS, MINE_LIMIT, REBATE_LIMIT, STONES, emptyGems, emptyWallet, sumGems } from '../data/gem-guild.ts';
+import type { Gem, Gems, GuildCard, Wallet } from '../data/gem-guild.ts';
 import { hashSeed, shuffle } from './core.ts';
 
-export interface GuildPlayer {name:string;gems:Gems;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;}
-export type GuildAction={type:'mine';gems:Gem[]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
+export interface GuildPlayer {name:string;gems:Wallet;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;}
+export type GuildAction={type:'mine';gems:Gem[]}|{type:'charge';give:readonly [Gem,Gem]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
 export interface GuildState {
-  turn:number;players:GuildPlayer[];stock:Gems;market:string[][];decks:string[][];
+  turn:number;players:GuildPlayer[];stock:Wallet;market:string[][];decks:string[][];
   finishAt:number|null;passes:number;winners:number[];
-  last:{actor:number;type:GuildAction['type'];inflow:Gems;outflow:Gems;text:string}|null;
+  last:{actor:number;type:GuildAction['type'];inflow:Wallet;outflow:Wallet;text:string}|null;
 }
 
 export function createGuild(names:string[],seed:string):GuildState {
@@ -19,13 +19,13 @@ export function createGuild(names:string[],seed:string):GuildState {
     :decks[id].splice(-slots));
   const supply=names.length+3;
   return {
-    turn:0,stock:{ruby:supply,jade:supply,sapphire:supply,amber:supply},market,decks,finishAt:null,passes:0,winners:[],last:null,
-    players:names.map((name,i)=>({name:name.trim().slice(0,24)||`Hội ${i+1}`,gems:emptyGems(),discount:emptyGems(),cards:[],held:null,points:0})),
+    turn:0,stock:{ruby:supply,jade:supply,sapphire:supply,amber:supply,energy:ENERGY_SUPPLY},market,decks,finishAt:null,passes:0,winners:[],last:null,
+    players:names.map((name,i)=>({name:name.trim().slice(0,24)||`Hội ${i+1}`,gems:emptyWallet(),discount:emptyGems(),cards:[],held:null,points:0})),
   };
 }
 
 export const guildSeat=(state:GuildState)=>state.turn%state.players.length;
-export const bagSize=(player:GuildPlayer)=>sumGems(player.gems)+Number(!!player.held);
+export const bagSize=(player:GuildPlayer)=>sumGems(player.gems)+player.gems.energy+Number(!!player.held);
 export const miningCapacity=(player:GuildPlayer)=>Math.max(0,Math.min(MINE_LIMIT,BAG_LIMIT-bagSize(player)));
 
 export function quoteGuildCard(player:GuildPlayer,card:GuildCard) {
@@ -34,7 +34,10 @@ export function quoteGuildCard(player:GuildPlayer,card:GuildCard) {
   for(const gem of GEM_IDS)payment[gem]=Math.max(0,card.cost[gem]-player.discount[gem]);
   const credit=deposit!==null&&payment[deposit]>0?deposit:null;
   if(credit)payment[credit]--;
-  return {payment,credit,affordable:GEM_IDS.every(gem=>player.gems[gem]>=payment[gem])};
+  const charged=emptyGems();
+  for(const gem of GEM_IDS)charged[gem]=Math.min(payment[gem],player.gems[gem]);
+  const energyCost=sumGems(payment)-sumGems(charged);
+  return {payment,charged,credit,energyCost,affordable:energyCost<=player.gems.energy};
 }
 
 function removeMarket(state:GuildState,card:GuildCard) {
@@ -58,7 +61,7 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
   if(original.winners.length||expectedTurn!==original.turn)return reject('Lượt này đã kết thúc.');
   const state=structuredClone(original);
   const actor=guildSeat(state), player=state.players[actor];
-  const inflow=emptyGems(),outflow=emptyGems();
+  const inflow=emptyWallet(),outflow=emptyWallet();
   let depositedPayment:Gem|null=null;
   let text:string;
   if(action.type==='mine') {
@@ -67,6 +70,12 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
     if(new Set(colors).size!==colors.length||colors.some(gem=>!GEM_IDS.includes(gem)||state.stock[gem]<1))return reject('Chọn các màu khác nhau còn trong kho.');
     for(const gem of colors)inflow[gem]=1;
     text=`${player.name} lấy ${colors.length} viên.`;
+  }else if(action.type==='charge') {
+    if(!Array.isArray(action.give)||action.give.length!==2)return reject('Chọn đúng hai viên đá thường.');
+    const [first,second]=action.give;
+    if(!state.stock.energy)return reject('Kho đã hết Đá Năng Lượng.');
+    if(first===second||!GEM_IDS.includes(first)||!GEM_IDS.includes(second)||!player.gems[first]||!player.gems[second])return reject('Cần hai viên đá thường khác màu trong túi.');
+    outflow[first]=1;outflow[second]=1;inflow.energy=1;text=`${player.name} đổi 2 viên thường lấy 1 Đá Năng Lượng.`;
   }else if(action.type==='trade') {
     if(action.give===action.take||!GEM_IDS.includes(action.give)||!GEM_IDS.includes(action.take)||!player.gems[action.give]||!state.stock[action.take])return reject('Cần một viên trong túi và một viên khác màu trong kho.');
     outflow[action.give]=1;inflow[action.take]=1;text=`${player.name} đổi một viên đá.`;
@@ -84,7 +93,7 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
     }else {
       const quote=quoteGuildCard(player,card);
       if(!quote.affordable)return reject('Bạn chưa đủ đá để mua thẻ này.');
-      Object.assign(outflow,quote.payment);
+      Object.assign(outflow,quote.charged,{energy:quote.energyCost});
       if(ownsHold&&player.held){
         const deposit=player.held.deposit;
         if(quote.credit){state.stock[deposit]++;depositedPayment=deposit;}
@@ -100,7 +109,7 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
   }else if(action.type==='pass')text=`${player.name} qua lượt.`;
   else return reject('Hành động không hợp lệ.');
 
-  for(const gem of GEM_IDS){player.gems[gem]+=inflow[gem]-outflow[gem];state.stock[gem]+=outflow[gem]-inflow[gem];}
+  for(const {id} of STONES){player.gems[id]+=inflow[id]-outflow[id];state.stock[id]+=outflow[id]-inflow[id];}
   if(depositedPayment)outflow[depositedPayment]++;
   state.last={actor,type:action.type,inflow,outflow,text};
   state.turn++;

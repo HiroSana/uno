@@ -45,12 +45,18 @@
 .guild-stone { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; line-height:1; color:var(--gem); }
 .guild-stone i { font:normal 1.07rem/1 sans-serif; text-shadow:0 0 8px color-mix(in srgb,var(--gem) 65%,transparent); }
 .guild-stone b { font-size:.81rem; color:#fff3d7; }
-.guild-stock { margin-bottom:12px; gap:13px; }
+.guild-stock { margin-bottom:12px; gap:13px; flex-wrap:wrap; }
 .guild-stock h2 { font-size:1rem; margin:0 0 5px; }
 .guild-bank { gap:9px; }
 .guild-bank button,.guild-wallet>span { padding:4px 5px; border:1px solid #8db8b748; border-radius:6px; background:#0b262e; }
 .guild-bank button { min-width:38px; min-height:36px; }
 .guild-bank button:hover:not(:disabled),.guild-bank button[aria-pressed=true] { border-color:var(--guild-gold); background:#234139; }
+.guild-bank button.guild-bank-energy { border-color:#b78be6a6; background:#2c2242; }
+.guild-bank button.guild-bank-energy[aria-expanded=true] { border-color:#d7a6ff; box-shadow:0 0 10px #d7a6ff44; }
+.guild-charge { order:4; flex:0 0 100%; border-top:1px solid var(--guild-line); padding-top:8px; }
+.guild-charge p { color:#e5caee; font-size:.82rem; margin-bottom:6px; }
+.guild-charge>div { display:flex; flex-wrap:wrap; gap:6px; }
+.guild-charge button { padding:6px 8px; gap:4px; font-size:.78rem; }
 .guild-take { display:flex; align-items:center; gap:8px; }
 .guild-take small { color:#c8dfd8; }
 .guild-take button { min-width:88px; padding:7px 12px; font-size:.78rem; }
