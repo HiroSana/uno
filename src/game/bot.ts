@@ -91,6 +91,21 @@ function useFlex(view: PlayerView, card: Card, difficulty: Difficulty): boolean 
 export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'normal'): GameAction | null {
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
+  if (view.kitchen) {
+    if (!view.canDraw) return null;
+    const { heat, choices } = view.kitchen;
+    if (choices) {
+      const heatOf = (kind: string) => SPARKS.find(spark => spark.kind === kind)?.heat ?? 0;
+      return { type: heatOf(choices[1].kind) < heatOf(choices[0].kind) ? 'second-draw' : 'draw', player };
+    }
+    const tools = view.hand.filter(card => view.playableIds.includes(card.id));
+    const useful = ['radar', ...(heat[player] > heat[nextSeat(view)] ? ['swap-heat'] : []), ...(heat[player] > 0 ? ['cooler'] : []), 'mitt'];
+    for (const kind of useful) {
+      const tool = tools.find(card => card.face.kind === kind);
+      if (tool) return { type: 'play', player, cardId: tool.id };
+    }
+    return { type: 'draw', player };
+  }
   if (view.fuse) {
     if (!view.canDraw) return null;
     const { length, shield } = view.fuse;
@@ -138,3 +153,4 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
   if (view.canAccept) return { type: 'accept', player };
   return null;
 }
+import { SPARKS } from '../data/fuse-cats.ts';

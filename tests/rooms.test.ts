@@ -89,31 +89,63 @@ test('Server advances an expired turn exactly once even when players poll concur
   }finally{s.sqlite.close();}
 });
 
-test('Mèo Châm Ngòi starts in a four-seat room, syncs fuse state and draws normally at timeout', async () => {
+test('Mèo Châm Ngòi starts in a four-seat room, syncs heat and resolves hidden draws at timeout', async () => {
   let time=100_000;
   const s=await setup(FUSE_CATS,4,undefined,()=>time);
   try{
     const started=await start(s);
-    assert.equal(started.view!.fuse!.length,5);
+    assert.deepEqual(started.view!.kitchen!.heat,[0,0,0,0]);
     assert.equal(started.view!.players.length,4);
     const actor=started.view!.current;
     const original=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!.view!;
-    const action={type:'risk-draw'};
+    const action={type:'draw'};
     const sent=await s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:original.revision,action},s.tokens[actor]);
     assert.equal(sent.status,200);
     const after=sent.data.room!.view!;
-    assert.equal(after.hand.length,6);
-    assert.ok(after.fuse!.length>=1&&after.fuse!.length<=3);
+    assert.equal(after.deckCount,original.deckCount-1);
     const next=after.current;
     const privateView=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
     assertPrivate(privateView,s.tokens);
-    assert.deepEqual(privateView.view!.fuse,after.fuse);
-    assert.equal(privateView.view!.hand.length,4);
+    assert.deepEqual(privateView.view!.kitchen,after.kitchen);
+    assert.equal(privateView.view!.hand.length,3);
     time+=10_000;
     const expired=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
-    assert.equal(expired.view!.hand.length,5);
+    assert.equal(expired.view!.deckCount,after.deckCount-1);
     assert.notEqual(expired.view!.current,next);
     assert.ok(expired.view!.logs.some(log=>log.kind==='timeout'));
+  }finally{s.sqlite.close();}
+});
+
+test('Only the active radar player receives two faces and can draw the second card', async () => {
+  const s=await setup(FUSE_CATS,2);
+  try{
+    await start(s);
+    const room=(await s.store.get(s.code))!;
+    const game=room.game!;
+    const actor=game.current, other=1-actor;
+    const hand=game.players[actor].hand;
+    let radar=hand.find(card=>card.face.kind==='radar');
+    if(!radar){
+      const index=game.deck.findIndex(card=>card.face.kind==='radar');
+      assert.ok(index>=0);
+      radar=game.deck.splice(index,1)[0];
+      game.deck.unshift(hand.pop()!);
+      hand.push(radar);
+    }
+    assert.equal(await s.store.compareAndSwap(room.version,{...room,version:room.version+1}),true);
+    const send=(seat:number,revision:number,action:Record<string,unknown>)=>s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action},s.tokens[seat]);
+    assert.equal((await send(actor,game.revision,{type:'second-draw'})).status,422);
+    const scan=await send(actor,game.revision,{type:'play',cardId:radar.id});
+    assert.equal(scan.status,200);
+    const scanned=scan.data.room!.view!;
+    assert.equal(scanned.kitchen!.choices?.length,2);
+    const observer=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[other])).data.room!;
+    assert.equal(observer.view!.kitchen!.choices,undefined);
+    assert.equal((await send(other,scanned.revision,{type:'second-draw'})).status,422);
+    const result=await send(actor,scanned.revision,{type:'second-draw'});
+    assert.equal(result.status,200);
+    assert.equal(result.data.room!.view!.deckCount,scanned.deckCount-1);
+    assert.equal(result.data.room!.view!.current,other);
   }finally{s.sqlite.close();}
 });
 

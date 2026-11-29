@@ -16,6 +16,7 @@ import type { Preferences } from './ui/preferences.ts';
 import { TableCustomization } from './ui/TableCustomization.tsx';
 import { GameHub } from './ui/GameHub.tsx';
 import { FuseHome, FuseTable } from './ui/FuseCats.tsx';
+import { FuseDrawTable } from './ui/FuseDrawTable.tsx';
 import { FUSE_CATS, FUSE_TITLE } from './data/fuse-cats.ts';
 import { PRESETS, PRESET_TIPS, getPreset } from './data/presets.ts';
 import { catalog } from './data/catalog.ts';
@@ -182,7 +183,7 @@ export default function App(){
     if(screen!=='game'||!view||modal||selected||completed||reveal)return;
     const key=(e:KeyboardEvent)=>{
       if(e.altKey||e.ctrlKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes((e.target as HTMLElement).tagName))return;
-      if(e.key.toLowerCase()==='d'&&view.canDraw){e.preventDefault();act({type:'draw',player:view.me});}
+      if(e.key.toLowerCase()==='d'&&view.canDraw&&!view.kitchen?.choices){e.preventDefault();act({type:'draw',player:view.me});}
       if(e.key.toLowerCase()==='u'&&view.mode!==FUSE_CATS){e.preventDefault();callUno();}
     };
     document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);
@@ -228,7 +229,7 @@ export default function App(){
     }:undefined;
     setPendingAction({type:action.type,play});
     setOnlineBusy(true);
-    try{const next=await client.act(action);if(remote.current!==client)return;receiveRoom(next);setOnlineConnected(true);if(action.type==='play')setUnoArmed(false);if(action.type==='challenge')setRevealDismissed(false);if(action.type==='draw'||action.type==='risk-draw')sound('draw',preferences.sound);else if(action.type==='uno'||action.type==='catch')sound('uno',preferences.sound);}
+    try{const next=await client.act(action);if(remote.current!==client)return;receiveRoom(next);setOnlineConnected(true);if(action.type==='play')setUnoArmed(false);if(action.type==='challenge')setRevealDismissed(false);if(action.type==='draw'||action.type==='risk-draw'||action.type==='second-draw')sound('draw',preferences.sound);else if(action.type==='uno'||action.type==='catch')sound('uno',preferences.sound);}
     catch(error){if(remote.current!==client)return;if(roomEnded(error)){exitEndedRoom(error);return;}if(error instanceof RoomError&&error.room)receiveRoom(error.room);setToast(error instanceof Error?error.message:'Mất kết nối. Thao tác sẽ được gửi lại khi mạng trở lại.');if(!(error instanceof RoomError))setOnlineConnected(false);}
     finally{if(remote.current===client&&!client.hasPendingMutation){setOnlineBusy(false);setPendingAction(null);}}
   }
@@ -251,7 +252,7 @@ export default function App(){
     const error=session.current.act(action);
     if(error){setToast(error);sound('error',preferences.sound);return;}
     if(action.type==='play')setUnoArmed(false);
-    else if(action.type==='draw'||action.type==='risk-draw')sound('draw',preferences.sound);
+    else if(action.type==='draw'||action.type==='risk-draw'||action.type==='second-draw')sound('draw',preferences.sound);
     else if(action.type==='uno'||action.type==='catch')sound('uno',preferences.sound);
     if(action.type==='challenge')setRevealDismissed(false);
     refresh();
@@ -294,6 +295,7 @@ export default function App(){
   function setMode(mode:GameMode){const p=getPreset(mode);setConfig(c=>({...c,mode,seats:Math.min(c.seats,p.max),goal:c.goal?(p.matchTarget||500):0}));}
   const hand=view?(sortHand?[...view.hand].sort((a,b)=>a.face.color.localeCompare(b.face.color)||a.face.kind.localeCompare(b.face.kind)||(a.face.value||0)-(b.face.value||0)):view.hand):[];
   const roomLobby=screen==='room'&&room?<RoomLobby room={room} reducedMotion={preferences.reducedMotion} connected={onlineConnected} busy={onlineBusy} onMutate={(a,b)=>void mutateRoom(a,b)} onHome={goHome} onToast={setToast}/>:null;
+  const CatTable=view?.kitchen?FuseDrawTable:FuseTable;
   const className=`app ${preferences.reducedMotion?'reduced-motion':''} ${preferences.highContrast?'high-contrast':''} ${preferences.colorSymbols?'':'hide-color-symbols'}`;
 
   return <div className={className} data-theme={preferences.theme} data-effects={preferences.effects} style={{'--card-flight-duration':`${cardTiming.duration}ms`,'--card-impact-delay':`${cardTiming.impact}ms`} as CSSProperties} onClickCapture={()=>unlockSound(preferences.sound)}>
@@ -301,7 +303,7 @@ export default function App(){
     {screen==='platform'?<GameHub brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')}/>:screen==='fuse-home'?<FuseHome
       brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} onOnline={()=>setModal('online')}
       onSolo={seats=>start({mode:FUSE_CATS,seats,difficulty:'normal',goal:0,seed:''})}
-      onResume={savedFuse?()=>resume(FUSE_CATS):undefined}/>:screen==='game'&&view?.mode===FUSE_CATS?<FuseTable
+      onResume={savedFuse?()=>resume(FUSE_CATS):undefined}/>:screen==='game'&&view?.mode===FUSE_CATS?<CatTable
       key={room?`${room.code}:${room.round}`:config.seed} view={view} room={room} connected={onlineConnected}
       busy={onlineBusy} animated={!preferences.reducedMotion&&preferences.effects==='fire'} onAction={act}
       onHome={goHome} onSettings={()=>setModal('settings')} onAgain={()=>{

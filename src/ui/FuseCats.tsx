@@ -6,6 +6,7 @@ import type { RoomSnapshot } from '../server/types.ts';
 import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 import { TurnClock } from './TableFeedback.tsx';
+import { IllustratedGuide } from './FuseDrawTable.tsx';
 
 function Rules() {
   return <details className="fuse-rules"><summary>Cách chơi</summary><ol>{FUSE_RULES.map(rule=><li key={rule}>{rule}</li>)}</ol></details>;
@@ -23,7 +24,7 @@ export function FuseHome({brand,onSettings,onSolo,onOnline,onResume}:{
         <div className="fuse-intro">
           <p className="fuse-eyebrow">Game thẻ bài · 2–4 người</p>
           <h1 id="fuse-title">Mèo<br/>{' '}Châm Ngòi<span>.</span></h1>
-          <p>Bốc bài, chuyền ngòi và giữ mạng khi cả bàn dùng chung một sợi dây cháy.</p>
+          <p>Lật bài úp. Tìm dụng cụ, né lá cháy và giữ mạng trong căn bếp của hội mèo.</p>
           <div className="fuse-home-actions">
             <button className="button primary" onClick={onOnline}><Icon name="people" size={19}/> Chơi cùng bạn</button>
             <div className="fuse-solo"><button className="button outline" onClick={()=>onSolo(seats)}><Icon name="play" size={17}/> Chơi với bot</button><select aria-label="Số ghế khi chơi với bot" value={seats} onChange={event=>setSeats(Number(event.target.value))}>{[2,3,4].map(count=><option key={count} value={count}>{count} ghế</option>)}</select></div>
@@ -31,13 +32,7 @@ export function FuseHome({brand,onSettings,onSolo,onOnline,onResume}:{
           {onResume&&<button className="text-button fuse-resume" onClick={onResume}><Icon name="refresh" size={16}/> Tiếp tục ván đã lưu</button>}
         </div>
       </section>
-      <section className="fuse-field-guide" aria-labelledby="fuse-tools-title">
-        <h2 id="fuse-tools-title">Dụng cụ trên bàn</h2>
-        <div className="fuse-tool-guide">{FUSE_TOOLS.map(tool=><article key={tool.kind} className={`fuse-tool fuse-tool-${tool.kind}`}>
-          <span aria-hidden="true">{tool.symbol}</span><div><h3>{tool.name}</h3><p>{tool.text}</p></div>
-        </article>)}</div>
-        <Rules/>
-      </section>
+      <IllustratedGuide/>
     </main>
   </div>;
 }

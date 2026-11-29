@@ -22,6 +22,11 @@ export interface PendingEffect {
 export type Phase = 'turn' | 'drawn' | 'choose-color' | 'choose-target' | 'challenge' | 'round-over' | 'stalled';
 export interface GameStats { turns: number; played: number[]; drawn: number[]; challenges: number[]; catches: number[]; reshuffles: number; }
 export interface FuseStatus { length: number; lives: number[]; usedTool: boolean; shield: boolean; }
+export interface KitchenStatus { heat: number[]; lives: number[]; usedTool: boolean; guard: boolean; radar: boolean; }
+export interface PublicKitchenStatus {
+  heat: number[]; lives: number[]; usedTool: boolean; guard: boolean;
+  choices?: CardFace[];
+}
 export interface GameState {
   version: 1; mode: GameMode; seed: string; rng: number; revision: number;
   players: Player[]; deck: Card[]; discard: Card[]; removed: Card[];
@@ -36,11 +41,13 @@ export interface GameState {
   /** Consecutive no-card draws. A genuine exhausted-card deadlock never invents a winner. */
   emptyPasses: number;
   fuse?: FuseStatus;
+  kitchen?: KitchenStatus;
 }
 export type GameAction =
   | { type: 'play'; player: number; cardId: string; color?: Color; target?: number; uno?: boolean; flex?: boolean }
   | { type: 'draw'; player: number }
   | { type: 'risk-draw'; player: number }
+  | { type: 'second-draw'; player: number }
   | { type: 'pass'; player: number }
   | { type: 'choose-color'; player: number; color: Color }
   | { type: 'choose-target'; player: number; target: number; uno?: boolean }
@@ -68,6 +75,7 @@ export interface PlayerView {
   challengeReveal: { player: number; cards: CardFace[]; guilty: boolean } | null;
   notice: string; ruleSummary: string[];
   fuse?: FuseStatus;
+  kitchen?: PublicKitchenStatus;
 }
 export interface ActionResult { state: GameState; error?: string; }
 export interface EngineAdapter {

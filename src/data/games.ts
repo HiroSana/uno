@@ -23,9 +23,9 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     id: FUSE_CATS,
     title: FUSE_TITLE,
     type: 'Game thẻ bài sinh tồn',
-    description: 'Bốc bài, chuyền ngòi và sống sót khi cả bàn dùng chung một sợi dây cháy.',
+    description: 'Lật bài úp, né lá cháy và giữ mạng trong căn bếp của hội mèo.',
     audience: '2–4 người online hoặc chơi với bot',
-    searchTerms: ['mèo', 'dây cháy', 'bốc liều'],
+    searchTerms: ['mèo', 'lá cháy', 'bốc bài', 'sinh tồn'],
     cover: '/fuse-cats.jpg',
   },
 ];

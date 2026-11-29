@@ -76,6 +76,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     player.eliminated=true;
     player.forfeited=true;
     if(game.fuse)game.fuse.lives[seat]=0;
+    if(game.kitchen){game.kitchen.lives[seat]=0;game.kitchen.heat[seat]=0;}
     player.unoDeclared=false;
     if(game.privateReveal?.viewer===seat)game.privateReveal=null;
   }
