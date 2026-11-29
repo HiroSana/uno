@@ -7,9 +7,21 @@ import type { GuildAction, GuildPlayer, GuildState } from '../game/gem-guild.ts'
 import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
 
-function Stone({gem,amount}:{gem:StoneId;amount?:number}) {
+const stoneArt=(gem:StoneId)=>`/guild/stones/${gem}.png`;
+const cardArt=(card:GuildCard)=>`/guild/${card.tier===2?'masterpieces/':''}${card.gem}.jpg`;
+
+function Stone({gem,amount,impact}:{gem:StoneId;amount?:number;impact?:'gain'|'spend'}) {
   const meta=STONES.find(entry=>entry.id===gem)!;
-  return <span className="guild-stone" style={{'--gem':meta.color} as CSSProperties} title={meta.name} role="img" aria-label={`${meta.name}${amount===undefined?'':` ${amount}`}`}><i aria-hidden="true">{meta.symbol}</i>{amount!==undefined&&<b>{amount}</b>}</span>;
+  return <span className="guild-stone" data-stone={gem} data-impact={impact} style={{'--gem':meta.color} as CSSProperties} title={meta.name} role="img" aria-label={`${meta.name}${amount===undefined?'':` ${amount}`}`}><img aria-hidden="true" src={stoneArt(gem)} alt="" width={144} height={144} draggable={false}/>{amount!==undefined&&<b>{amount}</b>}</span>;
+}
+
+function StockStone({game,gem,seat}:{game:GuildState;gem:StoneId;seat?:number}) {
+  const event=game.last;
+  const bank=seat===undefined;
+  const relevant=event&&(bank||event.actor===seat);
+  const gain=relevant&&event[bank?'outflow':'inflow'][gem]>0;
+  const spend=relevant&&event[bank?'inflow':'outflow'][gem]>0;
+  return <Stone key={gain||spend?game.turn:gem} gem={gem} amount={bank?game.stock[gem]:game.players[seat].gems[gem]} impact={gain?'gain':spend?'spend':undefined}/>;
 }
 
 function Price({gems,energy=0}:{gems:Gems;energy?:number}) {
@@ -43,24 +55,38 @@ function Score({points,motion}:{points:number;motion:boolean}) {
   return <span className="guild-score" aria-label={`${points} điểm`}><span key={points}>{motion?display:points}</span><small> điểm</small></span>;
 }
 
-interface Flight {key:string;gem:StoneId;x:number;y:number;dx:number;dy:number;delay:number;}
+interface Point {x:number;y:number;}
+interface Travel extends Point {dx:number;dy:number;}
+interface Flight extends Travel {key:string;gem:StoneId;delay:number;}
+interface CardTransfer extends Travel {key:number;card:GuildCard;kind:'reserve'|'craft';}
+
+function screenPoint(node:HTMLElement):Point {
+  const box=node.getBoundingClientRect();
+  return {x:Math.max(20,Math.min(innerWidth-20,box.left+box.width/2)),y:Math.max(20,Math.min(innerHeight-20,box.top+box.height/2))};
+}
+
+function isOnScreen(node:HTMLElement|null):node is HTMLElement {
+  if(!node)return false;
+  const box=node.getBoundingClientRect();
+  return box.bottom>0&&box.top<innerHeight&&box.right>0&&box.left<innerWidth;
+}
+
+const travel=(from:Point,to:Point):Travel=>({...from,dx:to.x-from.x,dy:to.y-from.y});
+const travelStyle=({x,y,dx,dy}:Travel)=>({left:x,top:y,'--dx':`${dx}px`,'--dy':`${dy}px`} as CSSProperties);
+
 function GemFlights({game,motion}:{game:GuildState;motion:boolean}) {
   const [flights,setFlights]=useState<Flight[]>([]);
   const event=game.last;
   useLayoutEffect(()=>{
     if(!event||!motion){setFlights([]);return;}
     const result:Flight[]=[];
-    const point=(node:HTMLElement)=>{
-      const box=node.getBoundingClientRect();
-      return {x:Math.max(8,Math.min(innerWidth-8,box.left+box.width/2)),y:Math.max(8,Math.min(innerHeight-8,box.top+box.height/2))};
-    };
     for(const {id} of STONES){
       const bank=document.querySelector<HTMLElement>(`[data-guild-stock="${id}"]`);
       const player=document.querySelector<HTMLElement>(`[data-guild-player="${event.actor}:${id}"]`);
       if(!bank||!player)continue;
       for(const direction of ['inflow','outflow'] as const){
-        const [from,to]=direction==='inflow'?[point(bank),point(player)]:[point(player),point(bank)];
-        for(let i=0;i<event[direction][id];i++)result.push({key:`${game.turn}-${direction}-${id}-${i}`,gem:id,x:from.x,y:from.y,dx:to.x-from.x,dy:to.y-from.y,delay:result.length*24});
+        const [from,to]=direction==='inflow'?[screenPoint(bank),screenPoint(player)]:[screenPoint(player),screenPoint(bank)];
+        for(let i=0;i<event[direction][id];i++)result.push({...travel(from,to),key:`${game.turn}-${direction}-${id}-${i}`,gem:id,delay:result.length*27});
       }
     }
     if(!result.length)return;
@@ -68,15 +94,31 @@ function GemFlights({game,motion}:{game:GuildState;motion:boolean}) {
     const timer=setTimeout(()=>setFlights(previous=>previous.filter(flight=>!flight.key.startsWith(`${game.turn}-`))),720);
     return()=>{clearTimeout(timer);setFlights(previous=>previous.filter(flight=>!flight.key.startsWith(`${game.turn}-`)));};
   },[event,game.turn,motion]);
-  return <div className="guild-flights" aria-hidden="true">{flights.map(flight=><span key={flight.key} className="guild-flight" style={{left:flight.x,top:flight.y,'--dx':`${flight.dx}px`,'--dy':`${flight.dy}px`,'--delay':`${flight.delay}ms`} as CSSProperties}><Stone gem={flight.gem}/></span>)}</div>;
+  return <div className="guild-flights" aria-hidden="true">{flights.map(flight=><span key={flight.key} className="guild-flight" style={{...travelStyle(flight),'--delay':`${flight.delay}ms`} as CSSProperties}><Stone gem={flight.gem}/></span>)}</div>;
+}
+
+function CardMotion({transfer}:{transfer:CardTransfer}) {
+  const {card,kind}=transfer;
+  return <div className="guild-flights guild-card-motion" aria-hidden="true" data-transfer={kind}>
+    <span className="guild-card-flight" style={travelStyle(transfer)}><img src={cardArt(card)} alt="" width={480} height={480}/></span>
+    <span className="guild-card-impact" style={{left:transfer.x+transfer.dx,top:transfer.y+transfer.dy}}>{kind==='reserve'?<Icon name="shield" size={18}/>:card.points?`+${card.points} ✦`:<Stone gem={card.gem}/>}</span>
+  </div>;
+}
+
+function CabinetCard({card}:{card:GuildCard}) {
+  return <span className="guild-cabinet-card" title={card.name}>
+    <img src={cardArt(card)} alt="" width={480} height={480} loading="lazy"/>
+    <span className="guild-cabinet-tags"><span aria-label={`${card.points} điểm`}>✦ {card.points}</span><span><Stone gem={card.gem}/> −{card.rebate}</span></span>
+    <span className="guild-cabinet-name">{card.name}</span>
+  </span>;
 }
 
 function CardTile({card,player,selected,onSelect}:{card:GuildCard;player:GuildPlayer;selected:boolean;onSelect:()=>void}) {
   const {payment,charged,energyCost,affordable}=quoteGuildCard(player,card);
-  return <button type="button" className={`guild-card guild-color-${card.gem}`} data-guild-card={card.id} data-affordable={affordable} aria-pressed={selected} onClick={onSelect}>
-    <span className="guild-art"><img src={`/guild/${card.gem}.jpg`} width={480} height={480} alt=""/><strong>✦ {card.points}</strong>{affordable&&<small className="guild-buyable">✓ Đủ đá</small>}</span>
-    <span className="guild-card-text"><b>{card.name}</b><span className="guild-card-bonus"><Stone gem={card.gem}/> −{card.rebate}</span></span>
+  return <button type="button" className="guild-card" data-guild-card={card.id} data-affordable={affordable} aria-pressed={selected} onClick={onSelect}>
+    <span className="guild-art"><img src={cardArt(card)} width={480} height={480} alt=""/><strong>✦ {card.points}</strong><span className="guild-card-bonus"><Stone gem={card.gem}/> −{card.rebate}</span><b>{card.name}</b></span>
     <Price gems={affordable?charged:payment} energy={affordable?energyCost:0}/>
+    {affordable&&<small className="guild-buyable" aria-label="Đủ đá">✓</small>}
   </button>;
 }
 
@@ -88,12 +130,17 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
   const [selected,setSelected]=useState<{id:string;turn:number}|null>(null);
   const [stones,setStones]=useState<{turn:number;gems:Gem[]}|null>(null);
   const [energyTurn,setEnergyTurn]=useState<number|null>(null);
+  const [collectionSeat,setCollectionSeat]=useState<number|null>(null);
+  const [transfer,setTransfer]=useState<CardTransfer|null>(null);
   const [tradeFrom,setTradeFrom]=useState<Gem>('ruby');
   const [tradeTo,setTradeTo]=useState<Gem>('jade');
   const [error,setError]=useState('');
   const orderRef=useRef<HTMLDivElement>(null);
+  const collectionRef=useRef<HTMLElement>(null);
   const actor=game?guildSeat(game):0;
   const player=game?.players[actor];
+  const displayedSeat=collectionSeat??actor;
+  const collection=game?.players[displayedSeat];
   const pickedStones=stones?.turn===game?.turn&&stones?stones.gems:[];
   const capacity=player?miningCapacity(player):0;
   const finished=!!game?.winners.length;
@@ -101,16 +148,34 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
   const card=selected&&selected.turn===game?.turn?CARD_BY_ID.get(selected.id):undefined;
   const quote=card&&player?quoteGuildCard(player,card):null;
 
+  useEffect(()=>{
+    if(!transfer)return;
+    const timer=setTimeout(()=>setTransfer(null),970);
+    return()=>clearTimeout(timer);
+  },[transfer]);
+
   function start() {
     const state=createGuild(names,crypto.randomUUID());
-    current.current=state;actionTime.current=-Infinity;setGame(state);setSelected(null);setStones(null);setEnergyTurn(null);setError('');window.scrollTo(0,0);
+    current.current=state;actionTime.current=-Infinity;setGame(state);setSelected(null);setStones(null);setEnergyTurn(null);setCollectionSeat(null);setTransfer(null);setError('');window.scrollTo(0,0);
   }
   function move(action:GuildAction) {
     const authority=current.current;
     if(!game||!authority||authority.turn!==game.turn||performance.now()-actionTime.current<220)return;
     const result=applyGuildAction(authority,action,game.turn);
     if(result.error){setError(result.error);return;}
+    if(action.type==='reserve'||action.type==='craft'){
+      const moved=CARD_BY_ID.get(action.id)!;
+      const destination=document.querySelector<HTMLElement>(`[data-guild-rewards="${actor}"]`);
+      const source=document.querySelector<HTMLElement>(`[data-guild-card="${action.id}"],[data-held-card="${action.id}"]`);
+      const origin=isOnScreen(source)?source:orderRef.current;
+      if(motion&&origin&&destination)setTransfer({...travel(screenPoint(origin),screenPoint(destination)),key:result.state.turn,card:moved,kind:action.type});
+      if(action.type==='craft')setCollectionSeat(actor);
+    }
     current.current=result.state;actionTime.current=performance.now();setGame(result.state);setError('');
+  }
+  function showCollection(seat:number) {
+    setCollectionSeat(seat);
+    requestAnimationFrame(()=>collectionRef.current?.scrollIntoView({block:'nearest'}));
   }
   function pick(id:string) {
     if(!game||finished)return;
@@ -130,7 +195,7 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
     <header className="guild-bar">{brand}<div><a href="?view=library">Thư viện</a><button className="icon-button" onClick={onSettings} aria-label="Cài đặt"><Icon name="settings" size={20}/></button></div></header>
     {!game||!player?<main>
       <section className="guild-hero" aria-labelledby="guild-title"><img src="/guild/cover.jpg" alt="" width={1200} height={800} fetchPriority="high"/><div>
-        <p className="guild-eyebrow">2–4 người · Cùng thiết bị</p><h1 id="guild-title">Thương Hội<br/><span>Đá Quý</span></h1><p>Thu thập đá, tích giảm giá và tranh mua các kiệt tác trong chợ ba tầng.</p>
+        <p className="guild-eyebrow">2–4 người · Cùng thiết bị</p><h1 id="guild-title">Thương Hội<br/><span>Đá Quý</span></h1>
       </div></section>
       <div className="guild-lobby">
         <form className="guild-setup" onSubmit={event=>{event.preventDefault();start();}}><h2>Mở bàn</h2>
@@ -138,7 +203,7 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
           <div className="guild-names">{names.map((name,i)=><label key={i}>Hội {i+1}<input autoComplete="off" maxLength={24} value={name} onChange={event=>setNames(names.map((value,seat)=>seat===i?event.target.value:value))}/></label>)}</div>
           <button className="button primary" type="submit"><Icon name="play" size={18}/> Bắt đầu ván</button>
         </form>
-        <div className="guild-guide"><h2>Từ mỏ đá đến chợ</h2><div>{GEMS.map(gem=><figure key={gem.id}><img src={`/guild/${gem.id}.jpg`} alt="" width={480} height={480}/><figcaption><Stone gem={gem.id}/> {gem.name}</figcaption></figure>)}</div><Rules/></div>
+        <div className="guild-guide"><h2>Kho đá</h2><div>{STONES.map(gem=><figure key={gem.id}><span className="guild-pedestal"><Stone gem={gem.id}/></span><figcaption>{gem.id==='energy'?'Năng lượng':gem.name}</figcaption></figure>)}</div><Rules/></div>
       </div>
     </main>:<main className="guild-table" aria-label={GUILD_TITLE}>
       <div className="guild-heading"><div><h1>{GUILD_TITLE}</h1><p role="status" key={game.turn} className="guild-turn">{finished?'Ván kết thúc':`Lượt ${game.turn+1} · ${player.name}`}{!finished&&game.finishAt!==null?' · Vòng cuối':''}</p></div><span>Đích {GUILD_TARGET} điểm</span></div>
@@ -148,39 +213,43 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
         <button className="button primary" onClick={start}><Icon name="refresh" size={18}/> Ván mới</button><button className="button outline" onClick={()=>{current.current=null;setGame(null);setError('');}}>Về sảnh</button>
       </section>}
       <ul className="guild-players" aria-label="Thương hội">{game.players.map((seat,index)=><li key={index} className={`guild-player${index===actor&&!finished?' guild-active':''}`}>
-        <div><strong>{seat.name}</strong><Score points={seat.points} motion={motion}/></div>
-        <div className="guild-wallet" aria-label="Túi đá">{STONES.map(({id})=><span key={id} data-guild-player={`${index}:${id}`}><Stone gem={id} amount={seat.gems[id]}/></span>)}</div>
-        <div className="guild-discounts">Giảm {GEMS.map(({id})=><Stone key={id} gem={id} amount={seat.discount[id]}/>)}<small>{seat.cards.length} thẻ</small></div>
+        <div className="guild-player-heading"><strong>{seat.name}</strong><Score points={seat.points} motion={motion}/></div>
+        <div className="guild-wallet" aria-label="Túi đá">{STONES.map(({id})=><span key={id} data-guild-player={`${index}:${id}`}><StockStone game={game} gem={id} seat={index}/></span>)}</div>
+        <div className="guild-discounts"><span className="guild-rebates" aria-label="Giảm giá">{GEMS.map(({id})=><Stone key={id} gem={id} amount={seat.discount[id]}/>)}</span><button type="button" className="guild-cabinet-link" data-guild-rewards={index} aria-label={`Bộ sưu tập ${seat.name} · ${seat.cards.length} thẻ`} aria-controls="guild-collection" aria-pressed={displayedSeat===index} onClick={()=>showCollection(index)}><Icon name="cards" size={16}/>{seat.cards.length}{seat.held&&<span className="guild-hold-dot" title="Đã giữ một thẻ"/>}</button></div>
       </li>)}</ul>
 
       <section className="guild-stock" aria-label="Kho đá"><div><h2>Kho đá</h2><div className="guild-bank">{GEMS.map(({id,name})=>{
         const chosen=pickedStones.includes(id);
-        return <button type="button" key={id} data-guild-stock={id} aria-pressed={chosen} aria-label={`${name} · kho còn ${game.stock[id]} viên`} disabled={finished||!game.stock[id]||(!chosen&&pickedStones.length>=capacity)} onClick={()=>toggleGem(id)}><Stone gem={id} amount={game.stock[id]}/></button>;
-      })}<button type="button" className="guild-bank-energy" data-guild-stock="energy" aria-expanded={energyOpen} aria-controls={energyOpen?'guild-charge-options':undefined} aria-label={`${ENERGY.name} · kho còn ${game.stock.energy} viên · Nạp năng lượng`} disabled={finished} onClick={()=>setEnergyTurn(energyOpen?null:game.turn)}><Stone gem="energy" amount={game.stock.energy}/></button></div></div>
-        <div className="guild-take"><small>{capacity?`Chọn tối đa ${capacity} màu`:'Túi đã đầy'}</small><button className="button primary" type="button" disabled={finished||!pickedStones.length} onClick={()=>move({type:'mine',gems:pickedStones})}>{pickedStones.length?`Lấy ${pickedStones.length} viên`:'Lấy đá'}</button></div>
-        <div className="guild-bag">Túi {bagSize(player)}/{BAG_LIMIT}{player.held&&' · Có cọc'}</div>
-        {energyOpen&&<div className="guild-charge" id="guild-charge-options"><p>{game.stock.energy?'Đổi hai viên thường khác màu lấy một Đá Năng Lượng.':'Kho Đá Năng Lượng đã hết.'}</p><div>{GEM_PAIRS.map(pair=><button type="button" key={pair.join('-')} data-charge-pair={pair.join('-')} className="button outline" disabled={!game.stock.energy||pair.some(gem=>!player.gems[gem])} aria-label={`Đổi ${pair.map(gemName).join(' và ')} lấy Đá Năng Lượng`} onClick={()=>move({type:'charge',give:pair})}>{pair.map(gem=><Stone key={gem} gem={gem}/>)}<span aria-hidden="true">→</span><Stone gem="energy"/></button>)}</div></div>}
+        return <button type="button" key={id} data-guild-stock={id} aria-pressed={chosen} aria-label={`${name} · kho còn ${game.stock[id]} viên`} disabled={finished||!game.stock[id]||(!chosen&&pickedStones.length>=capacity)} onClick={()=>toggleGem(id)}><StockStone game={game} gem={id}/></button>;
+      })}<button type="button" className="guild-bank-energy" data-guild-stock="energy" aria-expanded={energyOpen} aria-controls={energyOpen?'guild-charge-options':undefined} aria-label={`${ENERGY.name} · kho còn ${game.stock.energy} viên · Nạp năng lượng`} disabled={finished} onClick={()=>setEnergyTurn(energyOpen?null:game.turn)}><StockStone game={game} gem="energy"/></button></div></div>
+        <div className="guild-take"><small>{capacity?`Chọn ${capacity===1?'1':'1–2'} màu`:'Túi đầy'}</small><button className="button primary" type="button" disabled={finished||!pickedStones.length} onClick={()=>move({type:'mine',gems:pickedStones})}>{pickedStones.length?`Lấy ${pickedStones.length}`:'Lấy đá'}</button></div>
+        <div className="guild-bag" aria-label={`Túi ${bagSize(player)} trên ${BAG_LIMIT}${player.held?', có cọc':''}`}><Icon name="gem" size={17}/> {bagSize(player)}/{BAG_LIMIT}{player.held&&<span className="guild-hold-dot"/>}</div>
+        {energyOpen&&<div className="guild-charge" id="guild-charge-options"><p>{game.stock.energy?'Đổi 2 đá lấy năng lượng':'Hết đá năng lượng'}</p><div>{GEM_PAIRS.map(pair=><button type="button" key={pair.join('-')} data-charge-pair={pair.join('-')} className="button outline" disabled={!game.stock.energy||pair.some(gem=>!player.gems[gem])} aria-label={`Đổi ${pair.map(gemName).join(' và ')} lấy Đá Năng Lượng`} onClick={()=>move({type:'charge',give:pair})}>{pair.map(gem=><Stone key={gem} gem={gem}/>)}<span aria-hidden="true">→</span><Stone gem="energy"/></button>)}</div></div>}
       </section>
       <div className="guild-board">
         <section aria-labelledby="guild-market-title" className="guild-market"><h2 id="guild-market-title">Chợ trang sức</h2>
-          {GUILD_TIERS.map(({id:tier,name,focus})=><div key={tier} className="guild-row" data-guild-tier={tier}><h3><span>{name} <small>{focus}</small></span><small>{game.decks[tier].length} thẻ úp</small></h3><div>{game.market[tier].map(id=><CardTile key={id} card={CARD_BY_ID.get(id)!} player={player} selected={card?.id===id} onSelect={()=>pick(id)}/>)}</div>{!game.market[tier].length&&<p>Đã hết thẻ.</p>}</div>)}
+          {GUILD_TIERS.map(({id:tier,name,focus})=><div key={tier} className="guild-row" data-guild-tier={tier}><h3 title={focus}>{name}<small className="guild-deck-count" aria-label={`${game.decks[tier].length} thẻ úp`}><Icon name="cards" size={15}/>{game.decks[tier].length}</small></h3><div>{game.market[tier].map(id=><CardTile key={id} card={CARD_BY_ID.get(id)!} player={player} selected={card?.id===id} onSelect={()=>pick(id)}/>)}</div>{!game.market[tier].length&&<p>Hết thẻ</p>}</div>)}
         </section>
         <aside className="guild-side" aria-label="Hành động và chỗ giữ">
-          <section className="guild-hold"><h2>Chỗ giữ · {player.name}</h2>{player.held?<button className="button outline" onClick={()=>pick(player.held!.id)} disabled={finished}><Stone gem={player.held.deposit}/> {CARD_BY_ID.get(player.held.id)!.name}</button>:<p>Trống</p>}</section>
+          <section className="guild-hold"><h2>Chỗ giữ</h2>{player.held?<button className="guild-held-card" data-held-card={player.held.id} aria-label={`Mở ${CARD_BY_ID.get(player.held.id)!.name} đã giữ`} onClick={()=>pick(player.held!.id)} disabled={finished}><CabinetCard card={CARD_BY_ID.get(player.held.id)!}/><span className="guild-held-deposit" title="Đá đặt cọc"><Stone gem={player.held.deposit}/></span></button>:<p className="guild-empty"><Icon name="shield" size={20}/> Trống</p>}</section>
           <div className="guild-order" ref={orderRef}>{card&&quote?<>
-            <h2>{card.name}</h2><div className="guild-order-price"><span>Giá gốc <Price gems={card.cost}/></span><span>Cần trả <Price gems={quote.affordable?quote.charged:quote.payment} energy={quote.affordable?quote.energyCost:0}/></span></div>
-            {quote.credit&&<p>Cọc dùng để trả <Stone gem={quote.credit}/></p>}
+            <div className="guild-order-title"><img src={cardArt(card)} alt="" width={480} height={480}/><h2>{card.name}</h2></div><div className="guild-order-price"><span>Giá gốc <Price gems={card.cost}/></span><span>Cần trả <Price gems={quote.affordable?quote.charged:quote.payment} energy={quote.affordable?quote.energyCost:0}/></span></div>
+            {quote.credit&&<p>Cọc <Stone gem={quote.credit}/></p>}
             <button className="button primary" disabled={finished||!quote.affordable} onClick={()=>move({type:'craft',id:card.id})}>Mua thẻ · ✦ {card.points}</button>
-            {!player.held&&<div className="guild-deposits"><small>Giữ thẻ bằng một viên</small><div>{GEMS.map(({id})=><button className="button outline" key={id} disabled={finished||!player.gems[id]} aria-label={`Đặt cọc ${gemName(id)}`} onClick={()=>move({type:'reserve',id:card.id,deposit:id})}><Stone gem={id}/></button>)}</div></div>}
-          </>:<p>Chọn thẻ ở chợ để mua hoặc giữ chỗ.</p>}</div>
+            {!player.held&&<div className="guild-deposits"><small>Đặt cọc</small><div>{GEMS.map(({id})=><button className="button outline" key={id} disabled={finished||!player.gems[id]} aria-label={`Đặt cọc ${gemName(id)}`} onClick={()=>move({type:'reserve',id:card.id,deposit:id})}><Stone gem={id}/></button>)}</div></div>}
+          </>:<p className="guild-empty"><Icon name="cards" size={17}/> Chọn thẻ</p>}</div>
           {!finished&&<details className="guild-rules guild-trade"><summary>Đổi đá hoặc qua lượt</summary><div><label>Trả<select value={tradeFrom} onChange={event=>setTradeFrom(event.target.value as Gem)}>{GEMS.map(gem=><option key={gem.id} value={gem.id}>{gem.name}</option>)}</select></label><label>Lấy<select value={tradeTo} onChange={event=>setTradeTo(event.target.value as Gem)}>{GEMS.map(gem=><option key={gem.id} value={gem.id}>{gem.name}</option>)}</select></label></div><button className="button outline" disabled={tradeFrom===tradeTo||!player.gems[tradeFrom]||!game.stock[tradeTo]} onClick={()=>move({type:'trade',give:tradeFrom,take:tradeTo})}>Đổi một viên</button><button className="text-button" onClick={()=>move({type:'pass'})}>Qua lượt</button></details>}
           {error&&<p role="alert" className="guild-error">{error}</p>}
-          {game.last&&<p role="status" className="guild-last" key={game.turn}>{game.last.text}</p>}
-          {player.cards.length>0&&<details className="guild-rules"><summary>Bộ sưu tập · {player.cards.length} thẻ</summary><ul className="guild-collection">{player.cards.map(id=>{const owned=CARD_BY_ID.get(id)!;return <li key={id}><Stone gem={owned.gem}/> {owned.name} <small>✦ {owned.points}</small></li>;})}</ul></details>}
+          {game.last&&<p role="status" className="guild-sr">{game.last.text}</p>}
+          {collection&&<section className="guild-cabinet" id="guild-collection" ref={collectionRef} aria-labelledby="guild-collection-title">
+            <h2 id="guild-collection-title">Bộ sưu tập <small>{collection.name}</small></h2>
+            {collection.cards.length?<div className="guild-collection">{collection.cards.slice().reverse().map((id,index)=><div key={id} data-collection-card={id} data-new={index===0&&game.last?.type==='craft'&&game.last.actor===displayedSeat}><CabinetCard card={CARD_BY_ID.get(id)!}/></div>)}</div>:<p className="guild-empty"><Icon name="cards" size={23}/> Chưa có thẻ</p>}
+          </section>}
           <Rules/>
         </aside>
       </div>
       <GemFlights game={game} motion={motion}/>
+      {motion&&transfer&&<CardMotion key={transfer.key} transfer={transfer}/>}
     </main>}
   </div>;
 }
