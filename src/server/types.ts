@@ -31,6 +31,8 @@ export interface RoomRecord {
   createdAt: number;
   updatedAt: number;
   lastActivityAt?: number;
+  /** Set by room activity. Heartbeats and automatic state changes keep the deadline. */
+  idleDeadline?: number;
   turnDeadline?: number;
   closedAt?: number;
   kickedTokens?: string[];

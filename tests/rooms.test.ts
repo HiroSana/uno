@@ -296,12 +296,12 @@ test('Connection marks a missing seat offline, then kicks it and remembers its t
   }finally{s.sqlite.close();}
 });
 
-test('Host transfers on a lobby kick and polling alone never extends the one-minute deadline', async () => {
+test('Host transfers on a lobby kick and polling alone never extends the five-minute deadline', async () => {
   let time=100_000;
   const s=await setup('classic',2,undefined,()=>time);
   const poll=(seat:number)=>s.call(`/${s.code}`,'GET',undefined,s.tokens[seat]);
   try{
-    for(let offset=6;offset<60;offset+=6){
+    for(let offset=6;offset<300;offset+=6){
       time=100_000+offset*1000;
       const response=await poll(1);
       assert.equal(response.status,200);
@@ -310,13 +310,41 @@ test('Host transfers on a lobby kick and polling alone never extends the one-min
         assert.equal(response.data.room!.me.seat,0);
       }
     }
-    time=160_000;
+    time=399_999;
+    assert.equal((await poll(1)).status,200);
+    time=400_000;
     assert.equal((await poll(1)).data.code,'ROOM_EXPIRED');
     assert.equal((await poll(0)).data.code,'PLAYER_KICKED');
     const join=await s.call(`/${s.code}/join`,'POST',{name:'Người mới'});
     assert.equal(join.status,410);
     assert.equal(join.data.code,'ROOM_EXPIRED');
     assert.equal((await s.store.get(s.code))!.closedAt,time);
+  }finally{s.sqlite.close();}
+});
+
+test('A late lobby join renews the wait and starting a game uses the one-minute deadline', async () => {
+  let time=100_000;
+  const s=await setup(GUILD_ID,1,undefined,()=>time);
+  const path=`/${s.code}`;
+  const poll=(token:string)=>s.call(path,'GET',undefined,token);
+  try{
+    for(let offset=20;offset<=280;offset+=20){
+      time=100_000+offset*1000;
+      assert.equal((await poll(s.tokens[0])).status,200);
+    }
+    time=390_000;
+    const guest=await s.call(`${path}/join`,'POST',{name:'Bạn đến sau'});
+    assert.equal(guest.status,201);
+    s.tokens.push(guest.data.token!);
+    time=400_000;
+    assert.equal((await poll(s.tokens[0])).status,200);
+    await start(s);
+    for(const offset of [20_000,40_000,59_999]){
+      time=400_000+offset;
+      for(const token of s.tokens)assert.equal((await poll(token)).status,200);
+    }
+    time=460_000;
+    assert.equal((await poll(s.tokens[0])).data.code,'ROOM_EXPIRED');
   }finally{s.sqlite.close();}
 });
 
