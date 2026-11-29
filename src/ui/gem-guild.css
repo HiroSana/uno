@@ -48,10 +48,12 @@
 .guild-stock { margin-bottom:12px; gap:13px; }
 .guild-stock h2 { font-size:1rem; margin:0 0 5px; }
 .guild-bank { gap:9px; }
-.guild-bank>span,.guild-wallet>span { padding:4px 5px; border:1px solid #8db8b748; border-radius:6px; background:#0b262e; }
-.guild-routes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; }
-.guild-routes button { flex-wrap:wrap; justify-content:center; gap:4px; min-height:37px; padding:6px 9px; font-size:.7rem; }
-.guild-routes button span:first-child:not(.guild-stone) { text-align:center; }
+.guild-bank button,.guild-wallet>span { padding:4px 5px; border:1px solid #8db8b748; border-radius:6px; background:#0b262e; }
+.guild-bank button { min-width:38px; min-height:36px; }
+.guild-bank button:hover:not(:disabled),.guild-bank button[aria-pressed=true] { border-color:var(--guild-gold); background:#234139; }
+.guild-take { display:flex; align-items:center; gap:8px; }
+.guild-take small { color:#c8dfd8; }
+.guild-take button { min-width:88px; padding:7px 12px; font-size:.78rem; }
 .guild-shell button:disabled { opacity:.48; }
 .guild-bag { font-size:.76rem; color:#d6ebd7; white-space:nowrap; }
 .guild-board { display:grid; grid-template-columns:minmax(0,1fr) minmax(220px,285px); align-items:start; gap:13px; }
@@ -59,6 +61,8 @@
 .guild-row { margin-top:8px; }
 .guild-row h3 { margin-bottom:6px; font-size:.82rem; color:#cfe6e2; }
 .guild-row h3 small { color:#b2ccc8; font-size:.72rem; font-weight:500; }
+.guild-row h3 span small { margin-left:4px; }
+.guild-row[data-guild-tier='2'] h3 { color:var(--guild-gold); }
 .guild-row>div { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; }
 .guild-card { --card-gem:#a3dac4; display:grid; align-content:start; gap:5px; padding:0 0 7px; min-width:0; text-align:left; overflow:hidden; border:1px solid #668d8a; border-radius:9px; background:#102b33; color:#f4f1dc; animation:guild-deal .37s ease-out both; }
 .guild-card[data-affordable=true] { border-color:#afdb86; box-shadow:0 0 12px #9bd75e41; }
@@ -102,5 +106,5 @@
 @media(max-width:850px) { .guild-row>div{grid-template-columns:repeat(2,minmax(0,1fr))} .guild-stock{flex-wrap:wrap} }
 @media(max-width:720px) {
   .guild-shell{width:calc(100% - 24px)} .guild-bar{min-height:61px} .guild-hero{min-height:0} .guild-hero img{position:relative;aspect-ratio:1.9; grid-row:1} .guild-hero>div{padding:15px;grid-row:2} .guild-hero::after{background:linear-gradient(0deg,#102a30 42%,#102a3000 87%)} .guild-hero h1 br{display:none} .guild-hero h1 span::before{content:' '}
-  .guild-lobby,.guild-board{grid-template-columns:1fr} .guild-players{grid-template-columns:repeat(2,minmax(0,1fr))} .guild-player{padding:7px} .guild-player>div{gap:3px} .guild-discounts small{display:none} .guild-stock{padding:9px} .guild-stock>div:first-child{display:flex;align-items:center;gap:7px} .guild-routes{order:3;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))} .guild-bank{gap:3px} .guild-bank>span{padding:3px} .guild-side:has(.guild-order h2) .guild-order{border-color:#c7b778} .guild-row>div{gap:6px}
+  .guild-lobby,.guild-board{grid-template-columns:1fr} .guild-players{grid-template-columns:repeat(2,minmax(0,1fr))} .guild-player{padding:7px} .guild-player>div{gap:3px} .guild-discounts small{display:none} .guild-stock{padding:9px} .guild-stock>div:first-child{display:flex;align-items:center;gap:7px} .guild-take{order:3;width:100%;justify-content:space-between} .guild-bank{gap:3px} .guild-bank button{padding:3px} .guild-side:has(.guild-order h2) .guild-order{border-color:#c7b778} .guild-row>div{gap:6px}
 }

@@ -33,7 +33,7 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     id: GUILD_ID,
     title: GUILD_TITLE,
     type: 'Game chiến thuật',
-    description: 'Khai thác đá, giữ chỗ và chế tác trang sức để phát triển thương hội.',
+    description: 'Tích giảm giá, giữ thẻ và tranh mua kiệt tác trong chợ ba tầng.',
     audience: '2–4 người trên cùng thiết bị',
     searchTerms: ['đá quý', 'thu thập', 'xây dựng bộ bài'],
     cover: '/guild/cover.jpg',

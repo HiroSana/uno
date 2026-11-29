@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
-import { BAG_LIMIT, CARD_BY_ID, GEMS, GUILD_RULES, GUILD_TARGET, GUILD_TITLE, ROUTES, sumGems } from '../data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, GEMS, GUILD_RULES, GUILD_TARGET, GUILD_TIERS, GUILD_TITLE, sumGems } from '../data/gem-guild.ts';
 import type { Gem, Gems, GuildCard } from '../data/gem-guild.ts';
-import { applyGuildAction, bagSize, createGuild, gemName, guildSeat, miningYield, quoteGuildCard } from '../game/gem-guild.ts';
+import { applyGuildAction, bagSize, createGuild, gemName, guildSeat, miningCapacity, quoteGuildCard } from '../game/gem-guild.ts';
 import type { GuildAction, GuildPlayer, GuildState } from '../game/gem-guild.ts';
 import { CinematicBurst } from './CinematicBurst.tsx';
 import { Icon } from './Icon.tsx';
@@ -83,19 +83,22 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
   const current=useRef<GuildState|null>(null);
   const actionTime=useRef(-Infinity);
   const [selected,setSelected]=useState<{id:string;turn:number}|null>(null);
+  const [stones,setStones]=useState<{turn:number;gems:Gem[]}|null>(null);
   const [tradeFrom,setTradeFrom]=useState<Gem>('ruby');
   const [tradeTo,setTradeTo]=useState<Gem>('jade');
   const [error,setError]=useState('');
   const orderRef=useRef<HTMLDivElement>(null);
   const actor=game?guildSeat(game):0;
   const player=game?.players[actor];
+  const pickedStones=stones?.turn===game?.turn&&stones?stones.gems:[];
+  const capacity=player?miningCapacity(player):0;
   const finished=!!game?.winners.length;
   const card=selected&&selected.turn===game?.turn?CARD_BY_ID.get(selected.id):undefined;
   const quote=card&&player?quoteGuildCard(player,card):null;
 
   function start() {
     const state=createGuild(names,crypto.randomUUID());
-    current.current=state;actionTime.current=-Infinity;setGame(state);setSelected(null);setError('');window.scrollTo(0,0);
+    current.current=state;actionTime.current=-Infinity;setGame(state);setSelected(null);setStones(null);setError('');window.scrollTo(0,0);
   }
   function move(action:GuildAction) {
     const authority=current.current;
@@ -109,12 +112,20 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
     setSelected({id,turn:game.turn});setError('');
     if(matchMedia('(max-width: 720px)').matches)requestAnimationFrame(()=>orderRef.current?.scrollIntoView({block:'nearest'}));
   }
+  function toggleGem(gem:Gem) {
+    if(!game||finished)return;
+    setStones(previous=>{
+      const picked=previous?.turn===game.turn?previous.gems:[];
+      const next=picked.includes(gem)?picked.filter(color=>color!==gem):[...picked,gem];
+      return next.length<=capacity?{turn:game.turn,gems:next}:previous;
+    });
+  }
 
   return <div className="guild-shell" data-motion={motion}>
     <header className="guild-bar">{brand}<div><a href="?view=library">Thư viện</a><button className="icon-button" onClick={onSettings} aria-label="Cài đặt"><Icon name="settings" size={20}/></button></div></header>
     {!game||!player?<main>
       <section className="guild-hero" aria-labelledby="guild-title"><img src="/guild/cover.jpg" alt="" width={1200} height={800} fetchPriority="high"/><div>
-        <p className="guild-eyebrow">2–4 người · Cùng thiết bị</p><h1 id="guild-title">Thương Hội<br/><span>Đá Quý</span></h1><p>Khai thác đá theo tuyến, giữ chỗ ở chợ và chế tác trang sức để phát triển thương hội.</p>
+        <p className="guild-eyebrow">2–4 người · Cùng thiết bị</p><h1 id="guild-title">Thương Hội<br/><span>Đá Quý</span></h1><p>Thu thập đá, tích giảm giá và tranh mua các kiệt tác trong chợ ba tầng.</p>
       </div></section>
       <div className="guild-lobby">
         <form className="guild-setup" onSubmit={event=>{event.preventDefault();start();}}><h2>Mở bàn</h2>
@@ -137,13 +148,16 @@ export function GemGuild({brand,onSettings,motion}:{brand:ReactNode;onSettings:(
         <div className="guild-discounts">Giảm {GEMS.map(({id})=><Stone key={id} gem={id} amount={seat.discount[id]}/>)}<small>{seat.cards.length} thẻ</small></div>
       </li>)}</ul>
 
-      <section className="guild-stock" aria-label="Kho đá"><div><h2>Kho đá</h2><div className="guild-bank">{GEMS.map(({id})=><span key={id} data-guild-stock={id}><Stone gem={id} amount={game.stock[id]}/></span>)}</div></div>
-        <div className="guild-routes">{ROUTES.map((route,index)=>{const yieldGems=miningYield(game,index);return <button className="button outline" key={index} disabled={finished||!sumGems(yieldGems)} onClick={()=>move({type:'mine',route:index})} aria-label={`Khai thác ${route.map(gemName).join(' và ')}`}><span>Khai thác</span>{route.map(gem=><Stone key={gem} gem={gem} amount={yieldGems[gem]}/>)}</button>;})}</div>
+      <section className="guild-stock" aria-label="Kho đá"><div><h2>Kho đá</h2><div className="guild-bank">{GEMS.map(({id,name})=>{
+        const chosen=pickedStones.includes(id);
+        return <button type="button" key={id} data-guild-stock={id} aria-pressed={chosen} aria-label={`${name} · kho còn ${game.stock[id]} viên`} disabled={finished||!game.stock[id]||(!chosen&&pickedStones.length>=capacity)} onClick={()=>toggleGem(id)}><Stone gem={id} amount={game.stock[id]}/></button>;
+      })}</div></div>
+        <div className="guild-take"><small>{capacity?`Chọn tối đa ${capacity} màu`:'Túi đã đầy'}</small><button className="button primary" type="button" disabled={finished||!pickedStones.length} onClick={()=>move({type:'mine',gems:pickedStones})}>{pickedStones.length?`Lấy ${pickedStones.length} viên`:'Lấy đá'}</button></div>
         <div className="guild-bag">Túi {bagSize(player)}/{BAG_LIMIT}{player.held&&' · Có cọc'}</div>
       </section>
       <div className="guild-board">
         <section aria-labelledby="guild-market-title" className="guild-market"><h2 id="guild-market-title">Chợ trang sức</h2>
-          {game.market.map((row,tier)=><div key={tier} className="guild-row"><h3>{tier===0?'Gian thủ công':'Gian kiệt tác'} <small>{game.decks[tier].length} thẻ úp</small></h3><div>{row.map(id=><CardTile key={id} card={CARD_BY_ID.get(id)!} player={player} selected={card?.id===id} onSelect={()=>pick(id)}/>)}</div>{!row.length&&<p>Đã hết thẻ.</p>}</div>)}
+          {GUILD_TIERS.map(({id:tier,name,focus})=><div key={tier} className="guild-row" data-guild-tier={tier}><h3><span>{name} <small>{focus}</small></span><small>{game.decks[tier].length} thẻ úp</small></h3><div>{game.market[tier].map(id=><CardTile key={id} card={CARD_BY_ID.get(id)!} player={player} selected={card?.id===id} onSelect={()=>pick(id)}/>)}</div>{!game.market[tier].length&&<p>Đã hết thẻ.</p>}</div>)}
         </section>
         <aside className="guild-side" aria-label="Hành động và chỗ giữ">
           <section className="guild-hold"><h2>Chỗ giữ · {player.name}</h2>{player.held?<button className="button outline" onClick={()=>pick(player.held!.id)} disabled={finished}><Stone gem={player.held.deposit}/> {CARD_BY_ID.get(player.held.id)!.name}</button>:<p>Trống</p>}</section>

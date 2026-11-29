@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CARD_BY_ID, GEM_IDS, GUILD_TARGET, sumGems } from '../src/data/gem-guild.ts';
+import { CARD_BY_ID, GEM_IDS, GUILD_CARDS, GUILD_TARGET } from '../src/data/gem-guild.ts';
 import type { Gem } from '../src/data/gem-guild.ts';
-import { applyGuildAction, bagSize, createGuild, miningYield, quoteGuildCard } from '../src/game/gem-guild.ts';
+import { applyGuildAction, bagSize, createGuild, miningCapacity, quoteGuildCard } from '../src/game/gem-guild.ts';
 import type { GuildAction, GuildState } from '../src/game/gem-guild.ts';
 
 function act(state:GuildState,action:GuildAction) {
@@ -27,15 +27,34 @@ function fund(state:GuildState,seat:number,color:Gem,count:number) {
   state.players[seat].gems[color]+=count;state.stock[color]-=count;
 }
 
-test('Mining follows a route and a repeated turn cannot spend again for the next seat',()=>{
+test('Any two stocked colors can be collected once, with no duplicate color or stale turn',()=>{
   const initial=createGuild(['Một','Hai'],'mine');
-  assert.equal(sumGems(miningYield(initial,0)),2);
-  const state=act(initial,{type:'mine',route:0});
+  assert.equal(miningCapacity(initial.players[0]),2);
+  const action={type:'mine',gems:['ruby','sapphire']} satisfies GuildAction;
+  const state=act(initial,action);
   assert.equal(state.players[0].gems.ruby,1);
-  assert.equal(state.players[0].gems.jade,1);
+  assert.equal(state.players[0].gems.sapphire,1);
   assert.equal(state.last!.inflow.ruby,1);
-  assert.equal(applyGuildAction(state,{type:'mine',route:0},0).state,state);
-  assert.equal(applyGuildAction(state,{type:'mine',route:4},state.turn).state,state);
+  assert.equal(applyGuildAction(state,action,0).state,state);
+  assert.equal(applyGuildAction(state,{type:'mine',gems:['ruby','ruby']},state.turn).state,state);
+  assert.equal(applyGuildAction(state,{type:'mine',gems:['ruby','jade','sapphire']},state.turn).state,state);
+  fund(state,0,'amber',state.stock.amber);
+  assert.equal(applyGuildAction(state,{type:'mine',gems:['amber']},state.turn).state,state);
+});
+
+test('All three tiers open together, with distinct starter colors and more points in masterpieces',()=>{
+  const initial=createGuild(['Một','Hai'],'tiers');
+  assert.deepEqual(initial.market.map(row=>row.length),[4,3,2]);
+  assert.deepEqual(initial.market[0].map(id=>CARD_BY_ID.get(id)!.gem),GEM_IDS);
+  assert.equal(new Set([...initial.market.flat(),...initial.decks.flat()]).size,GUILD_CARDS.length);
+  assert.ok(GUILD_CARDS.filter(card=>card.tier===0).every(card=>card.points<=1));
+  assert.ok(GUILD_CARDS.filter(card=>card.tier===2).every(card=>card.points>=3));
+  const masterpiece=CARD_BY_ID.get(initial.market[2][0])!;
+  fund(initial,0,'jade',1);
+  const reserved=act(initial,{type:'reserve',id:masterpiece.id,deposit:'jade'});
+  assert.deepEqual(reserved.market[0],initial.market[0]);
+  assert.deepEqual(reserved.market[1],initial.market[1]);
+  assert.equal(reserved.market[2][0],initial.decks[2].at(-1));
 });
 
 test('Reservation refills the slot, locks a deposit and applies it plus prior discounts at purchase',()=>{
@@ -49,7 +68,7 @@ test('Reservation refills the slot, locks a deposit and applies it plus prior di
   assert.equal(state.market[0].includes(card.id),false);
   assert.equal(bagSize(state.players[0]),2);
   assert.ok(applyGuildAction(state,{type:'craft',id:card.id},state.turn).error);
-  state=act(state,{type:'mine',route:1});
+  state=act(state,{type:'mine',gems:['jade','sapphire']});
   const quote=quoteGuildCard(state.players[0],card);
   assert.equal(quote.payment.jade,1);
   assert.equal(quote.payment.sapphire,0);
@@ -66,11 +85,11 @@ test('An unmatched deposit comes back and the player may trade even with a full 
   const initial=createGuild(['Một','Hai'],'refund');
   const card=market(initial,'ruby-0');
   for(const [gem,count] of [['ruby',1],['jade',3],['sapphire',4]] as const)fund(initial,0,gem,count);
-  assert.equal(sumGems(miningYield(initial,0)),0);
+  assert.equal(miningCapacity(initial.players[0]),0);
   let state=act(initial,{type:'trade',give:'sapphire',take:'amber'});
-  state=act(state,{type:'mine',route:1});
+  state=act(state,{type:'mine',gems:['jade','sapphire']});
   state=act(state,{type:'reserve',id:card.id,deposit:'ruby'});
-  state=act(state,{type:'mine',route:2});
+  state=act(state,{type:'mine',gems:['sapphire','amber']});
   state=act(state,{type:'craft',id:card.id});
   assert.equal(state.players[0].gems.ruby,1);
   assert.equal(state.players[0].held,null);
@@ -78,8 +97,8 @@ test('An unmatched deposit comes back and the player may trade even with a full 
 
 test('The target closes after equal turns, then ranks by points and workshop diversity',()=>{
   let state=createGuild(['Một','Hai'],'rank');
-  const first=market(state,'ruby-0');
-  const second=market(state,'jade-0');
+  const first=market(state,'ruby-2');
+  const second=market(state,'jade-2');
   if(!state.market[0].includes(first.id)){
     const index=state.decks[0].indexOf(first.id);
     [state.market[0][1],state.decks[0][index]]=[state.decks[0][index],state.market[0][1]];

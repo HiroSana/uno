@@ -1,9 +1,9 @@
-import { BAG_LIMIT, CARD_BY_ID, GEM_IDS, GEMS, GUILD_CARDS, GUILD_TARGET, REBATE_LIMIT, ROUTES, emptyGems, sumGems } from '../data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, GEM_IDS, GEMS, GUILD_CARDS, GUILD_TARGET, GUILD_TIERS, MINE_LIMIT, REBATE_LIMIT, emptyGems, sumGems } from '../data/gem-guild.ts';
 import type { Gem, Gems, GuildCard } from '../data/gem-guild.ts';
 import { hashSeed, shuffle } from './core.ts';
 
 export interface GuildPlayer {name:string;gems:Gems;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;}
-export type GuildAction={type:'mine';route:number}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
+export type GuildAction={type:'mine';gems:Gem[]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
 export interface GuildState {
   turn:number;players:GuildPlayer[];stock:Gems;market:string[][];decks:string[][];
   finishAt:number|null;passes:number;winners:number[];
@@ -13,8 +13,10 @@ export interface GuildState {
 export function createGuild(names:string[],seed:string):GuildState {
   if(names.length<2||names.length>4)throw new Error('Cần từ 2 đến 4 hội.');
   const rng={rng:hashSeed(seed)};
-  const decks=[0,1].map(tier=>shuffle(rng,GUILD_CARDS.filter(card=>card.tier===tier).map(card=>card.id)));
-  const market=[decks[0].splice(-4),decks[1].splice(-2)];
+  const decks=GUILD_TIERS.map(({id})=>shuffle(rng,GUILD_CARDS.filter(card=>card.tier===id).map(card=>card.id)));
+  const market=GUILD_TIERS.map(({id,slots})=>id===0
+    ?GEM_IDS.map(gem=>decks[0].splice(decks[0].findIndex(card=>CARD_BY_ID.get(card)!.gem===gem),1)[0])
+    :decks[id].splice(-slots));
   const supply=names.length+3;
   return {
     turn:0,stock:{ruby:supply,jade:supply,sapphire:supply,amber:supply},market,decks,finishAt:null,passes:0,winners:[],last:null,
@@ -24,12 +26,7 @@ export function createGuild(names:string[],seed:string):GuildState {
 
 export const guildSeat=(state:GuildState)=>state.turn%state.players.length;
 export const bagSize=(player:GuildPlayer)=>sumGems(player.gems)+Number(!!player.held);
-export function miningYield(state:GuildState,route:number):Gems {
-  const result=emptyGems();
-  let space=BAG_LIMIT-bagSize(state.players[guildSeat(state)]);
-  for(const gem of ROUTES[route]??[]){if(space>0&&state.stock[gem]>0){result[gem]=1;space--;}}
-  return result;
-}
+export const miningCapacity=(player:GuildPlayer)=>Math.max(0,Math.min(MINE_LIMIT,BAG_LIMIT-bagSize(player)));
 
 export function quoteGuildCard(player:GuildPlayer,card:GuildCard) {
   const payment=emptyGems();
@@ -65,10 +62,11 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
   let depositedPayment:Gem|null=null;
   let text:string;
   if(action.type==='mine') {
-    const amount=miningYield(state,action.route);
-    if(!sumGems(amount))return reject('Tuyến này hết đá hoặc túi đã đầy.');
-    Object.assign(inflow,amount);
-    text=`${player.name} lấy ${sumGems(amount)} viên.`;
+    const colors=action.gems;
+    if(!Array.isArray(colors)||!colors.length||colors.length>miningCapacity(player))return reject('Chọn số viên phù hợp với chỗ còn lại trong túi.');
+    if(new Set(colors).size!==colors.length||colors.some(gem=>!GEM_IDS.includes(gem)||state.stock[gem]<1))return reject('Chọn các màu khác nhau còn trong kho.');
+    for(const gem of colors)inflow[gem]=1;
+    text=`${player.name} lấy ${colors.length} viên.`;
   }else if(action.type==='trade') {
     if(action.give===action.take||!GEM_IDS.includes(action.give)||!GEM_IDS.includes(action.take)||!player.gems[action.give]||!state.stock[action.take])return reject('Cần một viên trong túi và một viên khác màu trong kho.');
     outflow[action.give]=1;inflow[action.take]=1;text=`${player.name} đổi một viên đá.`;
@@ -97,7 +95,7 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
       player.points+=card.points;
       player.discount[card.gem]=Math.min(REBATE_LIMIT,player.discount[card.gem]+card.rebate);
       if(player.points>=GUILD_TARGET&&state.finishAt===null)state.finishAt=Math.ceil((state.turn+1)/state.players.length)*state.players.length;
-      text=`${player.name} mua ${card.name} và ghi ${card.points} điểm.`;
+      text=card.points?`${player.name} mua ${card.name} và ghi ${card.points} điểm.`:`${player.name} mua ${card.name} và tích giảm giá ${gemName(card.gem)}.`;
     }
   }else if(action.type==='pass')text=`${player.name} qua lượt.`;
   else return reject('Hành động không hợp lệ.');
