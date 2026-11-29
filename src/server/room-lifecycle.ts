@@ -7,21 +7,11 @@ import type { GuildState } from '../game/gem-guild.ts';
 import type { GameAction, GameState } from '../game/types.ts';
 import type { RoomMember, RoomRecord } from './types.ts';
 
-export const TURN_MS=10_000;
-export const ROOM_IDLE_MS=60_000;
-const LOBBY_IDLE_MS=5*60_000;
+export const TURN_MS=40_000;
+export const ROOM_IDLE_MS=5*60_000;
 export const KICK_MS=30_000;
 const HEARTBEAT_MS=6_000;
 const OFFLINE_MS=12_000;
-
-function idleLimit(room:RoomRecord):number {
-  return room.status==='lobby'?LOBBY_IDLE_MS:ROOM_IDLE_MS;
-}
-
-export function markRoomActivity(room:RoomRecord, at:number):void {
-  room.updatedAt=room.lastActivityAt=at;
-  room.idleDeadline=at+idleLimit(room);
-}
 
 function seenAt(room:RoomRecord, member:RoomMember):number {
   return member.lastSeenAt??room.lastActivityAt??room.updatedAt;
@@ -69,7 +59,7 @@ function skipTimedTurn(game:GameState, announce=true):GameState {
     clearWindows(game);
     if(game.privateReveal?.viewer===player)game.privateReveal=null;
   }
-  if(announce)logEvent(game,'timeout',`${game.players[player].name} hết 10 giây!${game.phase==='round-over'?'':' Chuyển lượt.'}`,player);
+  if(announce)logEvent(game,'timeout',`${game.players[player].name} hết ${TURN_MS/1000} giây!${game.phase==='round-over'?'':' Chuyển lượt.'}`,player);
   return game;
 }
 
@@ -141,7 +131,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
 /** Tick server deadlines against the stored room clock, independent of browser timers. */
 export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string):RoomRecord|null {
   if(room.closedAt!==undefined)return null;
-  const expireAt=room.idleDeadline??(room.lastActivityAt??room.updatedAt)+idleLimit(room);
+  const expireAt=(room.lastActivityAt??room.updatedAt)+ROOM_IDLE_MS;
   const due=(candidate:RoomRecord)=>Math.min(
     expireAt,
     candidate.status==='playing'?(candidate.turnDeadline??candidate.updatedAt+TURN_MS):Infinity,
@@ -156,7 +146,6 @@ export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string)
 
   const next=structuredClone(room);
   next.lastActivityAt??=room.updatedAt;
-  next.idleDeadline=expireAt;
   if(next.status==='playing')next.turnDeadline??=room.updatedAt+TURN_MS;
   for(let event=due(next);event<=now;event=due(next)){
     const kicked=next.members.filter(member=>seenAt(next,member)+KICK_MS<=event);

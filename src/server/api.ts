@@ -5,7 +5,7 @@ import type { GuildAction } from '../game/gem-guild.ts';
 import { GEM_IDS, GUILD_ID } from '../data/gem-guild.ts';
 import type { Gem } from '../data/gem-guild.ts';
 import type { ActionReceipt, RoomMember, RoomMode, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
-import { advanceRoom, markRoomActivity, storeGuild, TURN_MS } from './room-lifecycle.ts';
+import { advanceRoom, ROOM_IDLE_MS, storeGuild, TURN_MS } from './room-lifecycle.ts';
 
 const MAX_ROOM_PLAYERS = 4;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -98,7 +98,7 @@ function requireOpen(room:RoomRecord):void {
   if(!supportedMode(room.mode)){
     fail(410,'ROOM_EXPIRED','Chế độ của phòng này đã được gỡ khỏi bàn chơi.');
   }
-  if(room.closedAt!==undefined)fail(410,'ROOM_EXPIRED','Phòng đã tự đóng vì quá thời gian chờ.');
+  if(room.closedAt!==undefined)fail(410,'ROOM_EXPIRED',`Phòng đã đóng vì không có hoạt động trong ${ROOM_IDLE_MS/60_000} phút.`);
 }
 function snapshot(room: RoomRecord, member: RoomMember, serverTime=Date.now()): RoomSnapshot {
   return {
@@ -199,9 +199,8 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         const member: RoomMember = { id, name, seat: 0, ready: false, tokenHash, lastSeenAt:time };
         const room: RoomRecord = {
           schema: 1, code: roomCode(), mode, version: 1, status: 'lobby', hostId: id,
-          members: [member], round: 0, lastGameRevision: -1, game: null, createdAt: time, updatedAt: time,
+          members: [member], round: 0, lastGameRevision: -1, game: null, createdAt: time, updatedAt: time, lastActivityAt:time,
         };
-        markRoomActivity(room,time);
         if (await store.insert(room)) return json({ token, room: snapshot(room, member, now()) }, 201);
       }
       fail(503, 'CREATE_BUSY', 'Chưa tạo được phòng. Bạn hãy thử lại.');
@@ -216,7 +215,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       next.members.push(member);
       if(!next.hostId)next.hostId=member.id;
       next.version++;
-      markRoomActivity(next,time);
+      next.updatedAt=next.lastActivityAt=time;
       if (await store.compareAndSwap(room.version, next)) return json({ token, room: snapshot(next, member, now()) }, 201);
     }
     fail(409, 'ROOM_BUSY', 'Phòng đang nhận thay đổi khác. Hãy thử tham gia lại.');
@@ -292,7 +291,7 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         next.members.forEach((m,seat) => { m.ready = false; m.seat=seat; });
       } else fail(404, 'ENDPOINT_NOT_FOUND', 'Không có thao tác này.');
       actor.lastSeenAt=time; actor.offline=false;
-      next.version++; markRoomActivity(next,time);
+      next.version++; next.updatedAt=next.lastActivityAt=time;
       const receipt: ActionReceipt = { roomCode: code, memberId: member.id, actionId, fingerprint, appliedVersion: next.version, createdAt: next.updatedAt };
       if (await store.compareAndSwap(room.version, next, receipt)) return json({ room: snapshot(next, actor, now()) });
       // The winning mutation may have altered readiness, phase, actor, or revision. Reload all of it.

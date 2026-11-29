@@ -43,6 +43,9 @@ async function setup(mode = 'classic', count = 2, override?: RoomStore, now?:()=
   return { sqlite, store, call, code, tokens };
 }
 type Setup = Awaited<ReturnType<typeof setup>>;
+async function pollAll(s: Setup) {
+  for (const token of s.tokens) assert.equal((await s.call(`/${s.code}`, 'GET', undefined, token)).status, 200);
+}
 async function start(s: Setup) {
   for (const token of s.tokens) assert.equal((await s.call(`/${s.code}/ready`, 'POST', { ready: true, actionId: actionId() }, token)).status, 200);
   const result = await s.call(`/${s.code}/start`, 'POST', { actionId: actionId() }, s.tokens[0]);
@@ -119,12 +122,14 @@ test('Guild timeout skips a turn, and absence restores a departed seat’s stone
     const first=await mine(0,started.guild!.revision,['ruby']);
     const second=await mine(1,first.data.room!.guild!.revision,['sapphire','amber']);
     assert.equal(second.status,200);
-    time+=10_000;
+    time+=20_000;
+    await pollAll(s);
+    time+=20_000;
     const timeout=await poll(0);await poll(2);
     assert.equal(guildSeat(timeout.data.room!.guild!),0);
     assert.match(timeout.data.room!.guild!.last!.text,/hết giờ/);
     assert.equal(timeout.data.room!.guild!.stock.sapphire,started.guild!.stock.sapphire-1);
-    time+=20_000;
+    time+=10_000;
     const departed=await poll(1);
     assert.equal(departed.data.code,'PLAYER_KICKED');
     const remaining=(await poll(2)).data.room!;
@@ -165,9 +170,11 @@ test('Server advances an expired turn exactly once even when players poll concur
   const s=await setup('classic',3,undefined,()=>time);
   try{
     const started=await start(s);
-    assert.equal(started.turnDeadline,time+10_000);
+    assert.equal(started.turnDeadline,time+40_000);
     const actor=started.view!.current;
-    time+=9999;
+    time+=20_000;
+    await pollAll(s);
+    time+=19_999;
     const before=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!;
     assert.equal(before.view!.current,actor);
     assert.equal(before.view!.revision,started.view!.revision);
@@ -176,8 +183,10 @@ test('Server advances an expired turn exactly once even when players poll concur
     for(const {data,status} of replies){
       assert.equal(status,200);
       assert.notEqual(data.room!.view!.current,actor);
-      assert.equal(data.room!.view!.logs.filter(entry=>entry.kind==='timeout').length,1);
-      assert.equal(data.room!.turnDeadline,time+10_000);
+      const timeouts=data.room!.view!.logs.filter(entry=>entry.kind==='timeout');
+      assert.equal(timeouts.length,1);
+      assert.match(timeouts[0].text,/40 giây/);
+      assert.equal(data.room!.turnDeadline,time+40_000);
     }
     const late=await s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:started.view!.revision,action:{type:'draw'}},s.tokens[actor]);
     assert.equal(late.data.code,'STALE_REVISION');
@@ -203,7 +212,9 @@ test('Mèo Châm Ngòi starts in a four-seat room, syncs heat and resolves hidde
     assertPrivate(privateView,s.tokens);
     assert.deepEqual(privateView.view!.kitchen,after.kitchen);
     assert.equal(privateView.view!.hand.length,3);
-    time+=10_000;
+    time+=20_000;
+    await pollAll(s);
+    time+=20_000;
     const expired=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
     assert.equal(expired.view!.deckCount,after.deckCount-1);
     assert.notEqual(expired.view!.current,next);
@@ -255,7 +266,9 @@ for(const mode of ['classic','no-mercy'])test(`${mode}: a timed-out penalty targ
     room.game!.phase='turn';
     room.game!.pending={kind:'stack',player:actor,offender:(actor+2)%3,amount:8,lastAmount:4};
     assert.equal(await s.store.compareAndSwap(room.version,{...room,version:room.version+1}),true);
-    time+=10_000;
+    time+=20_000;
+    await pollAll(s);
+    time+=20_000;
     const timeout=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!;
     assert.notEqual(timeout.view!.current,actor);
     assert.equal(timeout.view!.hand.length,before+8);
@@ -322,7 +335,7 @@ test('Host transfers on a lobby kick and polling alone never extends the five-mi
   }finally{s.sqlite.close();}
 });
 
-test('A late lobby join renews the wait and starting a game uses the one-minute deadline', async () => {
+test('Joining and legal moves renew the five-minute clock, and inactivity closes a playing room for all seats', async () => {
   let time=100_000;
   const s=await setup(GUILD_ID,1,undefined,()=>time);
   const path=`/${s.code}`;
@@ -338,13 +351,28 @@ test('A late lobby join renews the wait and starting a game uses the one-minute 
     s.tokens.push(guest.data.token!);
     time=400_000;
     assert.equal((await poll(s.tokens[0])).status,200);
-    await start(s);
-    for(const offset of [20_000,40_000,59_999]){
-      time=400_000+offset;
-      for(const token of s.tokens)assert.equal((await poll(token)).status,200);
+    const started=await start(s);
+    time=420_000;
+    const move=await s.call(`${path}/action`,'POST',{
+      actionId:actionId(),expectedRevision:started.guild!.revision,action:{type:'mine',gems:['ruby']},
+    },s.tokens[0]);
+    assert.equal(move.status,200);
+    assert.equal(move.data.room!.turnDeadline,time+40_000);
+    await pollAll(s);
+    for(let offset=20;offset<300;offset+=20){
+      time=420_000+offset*1000;
+      await pollAll(s);
     }
-    time=460_000;
-    assert.equal((await poll(s.tokens[0])).data.code,'ROOM_EXPIRED');
+    time=719_999;
+    assert.equal((await poll(s.tokens[0])).data.room!.status,'playing');
+    time=720_000;
+    for(const token of s.tokens){
+      const expired=await poll(token);
+      assert.equal(expired.status,410);
+      assert.equal(expired.data.code,'ROOM_EXPIRED');
+      assert.match(expired.data.error!,/5 phút/);
+    }
+    assert.equal((await s.store.get(s.code))!.closedAt,time);
   }finally{s.sqlite.close();}
 });
 
