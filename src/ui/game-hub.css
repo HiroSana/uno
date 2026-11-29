@@ -126,11 +126,16 @@ a.brand { color: var(--text); text-decoration: none; }
   border-top: 1px solid var(--line);
 }
 
-.hub-library-heading h2 {
+.hub-library-heading h1, .hub-library-heading h2 {
   margin: 0;
   font-size: clamp(1.55rem, 3vw, 2.4rem);
   letter-spacing: -.055em;
   line-height: 1.2;
+}
+
+.game-hub-library .hub-library-heading {
+  padding-top: clamp(30px, 6vw, 72px);
+  border-top: 0;
 }
 
 .hub-search {
