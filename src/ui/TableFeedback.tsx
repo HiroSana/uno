@@ -36,7 +36,7 @@ export function TurnBanner({ view, online, busy, completed, deadline, serverTime
   );
 }
 
-function TurnClock({deadline,serverTime}:{deadline:number;serverTime?:number}){
+export function TurnClock({deadline,serverTime}:{deadline:number;serverTime?:number}){
   const [seconds,setSeconds]=useState(()=>Math.max(0,Math.ceil((deadline-(serverTime??Date.now()))/1000)));
   useEffect(()=>{
     const due=Date.now()+deadline-(serverTime??Date.now());

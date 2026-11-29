@@ -1,6 +1,7 @@
 import { applyAction, getPlayerView } from '../game/index.ts';
 import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts';
 import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
+import { FUSE_CATS } from '../data/fuse-cats.ts';
 import type { GameAction, GameState } from '../game/types.ts';
 import type { RoomMember, RoomRecord } from './types.ts';
 
@@ -26,7 +27,8 @@ function storeGame(room:RoomRecord, game:GameState):void {
 function skipTimedTurn(game:GameState, announce=true):GameState {
   const player=game.current;
   let action:GameAction|undefined;
-  if(game.phase==='challenge'||game.pending?.kind==='stack')action={type:'accept',player};
+  if(game.mode===FUSE_CATS)action={type:'draw',player};
+  else if(game.phase==='challenge'||game.pending?.kind==='stack')action={type:'accept',player};
   else if(game.phase==='choose-color'){
     const colors=getPlayerView(game,player).colors;
     const color=colors.includes(game.activeColor)?game.activeColor:colors[0];
@@ -73,6 +75,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     player.hand=[];
     player.eliminated=true;
     player.forfeited=true;
+    if(game.fuse)game.fuse.lives[seat]=0;
     player.unoDeclared=false;
     if(game.privateReveal?.viewer===seat)game.privateReveal=null;
   }

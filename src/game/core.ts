@@ -1,4 +1,5 @@
 import type { Card, CardFace, Color, GameLog, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
+import { FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS } from '../data/fuse-cats.ts';
 
 export const CLASSIC_COLORS: Color[] = ['red', 'yellow', 'green', 'blue'];
 export const DARK_COLORS: Color[] = ['pink', 'teal', 'orange', 'purple'];
@@ -160,7 +161,7 @@ export function serializeGame(state: GameState): string { return JSON.stringify(
 export function deserializeGame(text: string): GameState {
   if (typeof text !== 'string' || text.length > 2_000_000) throw new Error('Tệp lưu không hợp lệ hoặc quá lớn.');
   const s = JSON.parse(text) as GameState;
-  if (!s || s.version !== 1 || !['classic', 'custom', 'express', 'all-wild', 'flip', 'no-mercy', 'flex'].includes(s.mode) || !Array.isArray(s.players) || s.players.length < 2 || s.players.length > 10) throw new Error('Ván lưu không đúng định dạng.');
+  if (!s || s.version !== 1 || !['classic', 'custom', 'express', 'all-wild', 'flip', 'no-mercy', 'flex', FUSE_CATS].includes(s.mode) || !Array.isArray(s.players) || s.players.length < 2 || s.players.length > 10) throw new Error('Ván lưu không đúng định dạng.');
   const integer = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0;
   const seat = (value: unknown) => integer(value) && (value as number) < s.players.length;
   if (!Array.isArray(s.deck) || !Array.isArray(s.discard) || !s.discard.length || !Array.isArray(s.removed) || !s.players.every(p => p && typeof p.id === 'string' && typeof p.name === 'string' && p.name.length <= 100 && typeof p.unoDeclared === 'boolean' && Array.isArray(p.hand) && (p.eliminated === undefined || typeof p.eliminated === 'boolean') && (p.power === undefined || typeof p.power === 'boolean'))) throw new Error('Dữ liệu bài bị lỗi.');
@@ -175,6 +176,12 @@ export function deserializeGame(text: string): GameState {
   if (['all-wild', 'flip'].includes(s.mode) && cards.length !== 112) throw new Error('Chế độ này cần đủ 112 lá.');
   if (s.mode === 'flex' && (cards.length !== 104 || s.players.length > 8 || s.players.some(p => typeof p.power !== 'boolean'))) throw new Error('Flex cần đủ 104 lá chơi và trạng thái Power cho 2–8 người.');
   if (s.mode === 'no-mercy' && (cards.length !== 168 || s.players.length > 6)) throw new Error('No Mercy cần đủ 168 lá, tối đa 6 người.');
+  if (s.mode === FUSE_CATS) {
+    const fuse = s.fuse;
+    if (!fuse || s.players.length > 4 || !['turn', 'round-over'].includes(s.phase) || !integer(fuse.length) || fuse.length < 1 || fuse.length > FUSE_MAX || !Array.isArray(fuse.lives) || fuse.lives.length !== s.players.length ||
+      !fuse.lives.every((life, i) => integer(life) && life <= FUSE_LIVES && (life === 0) === !!s.players[i].eliminated) ||
+      typeof fuse.usedTool !== 'boolean' || typeof fuse.shield !== 'boolean' || (fuse.shield && !fuse.usedTool)) throw new Error('Dữ liệu dây cháy hoặc số mạng không hợp lệ.');
+  } else if (s.fuse !== undefined) throw new Error('Dây cháy không thuộc chế độ này.');
   if (s.mode !== 'flip' && s.side !== 'light') throw new Error('Mặt bài không hợp lệ.');
   if (!(s.mode === 'flip' && s.side === 'dark' ? DARK_COLORS : CLASSIC_COLORS).includes(s.activeColor)) throw new Error('Màu hiện tại không hợp lệ.');
   const classicMode = s.mode === 'classic' || s.mode === 'custom';
@@ -242,6 +249,8 @@ function validateDeckDistribution(mode: GameMode, cards: Card[]): void {
       for (const kind of ['draw2', 'skip', 'reverse', 'flex-draw2', 'flex-skip', 'flex-reverse']) add(expected, { color, kind }, 1);
     });
     for (const kind of ['flex-target2', 'flex-wild4', 'flex-all2', 'wild-flip']) add(expected, { color: 'wild', kind }, 4);
+  } else if (mode === FUSE_CATS) {
+    for (const { kind, color } of FUSE_TOOLS) add(expected, { kind, color }, FUSE_COPIES);
   } else if (mode === 'flip') {
     for (const [side, palette] of [[expected, CLASSIC_COLORS], [dark, DARK_COLORS]] as [CardFace[], Color[]][]) {
       const isDark = side === dark;

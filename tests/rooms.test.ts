@@ -7,6 +7,7 @@ import type { D1Database, D1Result, D1Statement } from '../src/server/d1-store.t
 import type { ActionReceipt, RoomRecord, RoomSnapshot, RoomStore } from '../src/server/types.ts';
 import type { CardFace, GameAction, GameState, PlayerView } from '../src/game/types.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
+import { FUSE_CATS } from '../src/data/fuse-cats.ts';
 import { createWorker } from '../src/server/worker.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -85,6 +86,34 @@ test('Server advances an expired turn exactly once even when players poll concur
     }
     const late=await s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:started.view!.revision,action:{type:'draw'}},s.tokens[actor]);
     assert.equal(late.data.code,'STALE_REVISION');
+  }finally{s.sqlite.close();}
+});
+
+test('Mèo Châm Ngòi starts in a four-seat room, syncs fuse state and draws normally at timeout', async () => {
+  let time=100_000;
+  const s=await setup(FUSE_CATS,4,undefined,()=>time);
+  try{
+    const started=await start(s);
+    assert.equal(started.view!.fuse!.length,5);
+    assert.equal(started.view!.players.length,4);
+    const actor=started.view!.current;
+    const original=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!.view!;
+    const action={type:'risk-draw'};
+    const sent=await s.call(`/${s.code}/action`,'POST',{actionId:actionId(),expectedRevision:original.revision,action},s.tokens[actor]);
+    assert.equal(sent.status,200);
+    const after=sent.data.room!.view!;
+    assert.equal(after.hand.length,6);
+    assert.ok(after.fuse!.length>=1&&after.fuse!.length<=3);
+    const next=after.current;
+    const privateView=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
+    assertPrivate(privateView,s.tokens);
+    assert.deepEqual(privateView.view!.fuse,after.fuse);
+    assert.equal(privateView.view!.hand.length,4);
+    time+=10_000;
+    const expired=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
+    assert.equal(expired.view!.hand.length,5);
+    assert.notEqual(expired.view!.current,next);
+    assert.ok(expired.view!.logs.some(log=>log.kind==='timeout'));
   }finally{s.sqlite.close();}
 });
 

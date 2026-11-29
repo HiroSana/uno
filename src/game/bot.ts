@@ -91,6 +91,17 @@ function useFlex(view: PlayerView, card: Card, difficulty: Difficulty): boolean 
 export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'normal'): GameAction | null {
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
+  if (view.fuse) {
+    if (!view.canDraw) return null;
+    const { length, shield } = view.fuse;
+    const tools = view.hand.filter(card => view.playableIds.includes(card.id));
+    const priorities = length <= 2 ? ['relay', 'sand', 'water'] : length <= 3 ? ['water', 'sand'] : [];
+    for (const kind of priorities) {
+      const card = tools.find(tool => tool.face.kind === kind);
+      if (card) return { type: 'play', player, cardId: card.id };
+    }
+    return { type: view.deckCount >= 2 && (shield || length > 4) && view.hand.length < 5 ? 'risk-draw' : 'draw', player };
+  }
   const callsUno = difficulty === 'hard' || noise(view, 'uno') > (difficulty === 'easy' ? 0.22 : 0.06);
   if (view.canCallUno && callsUno) return { type: 'uno', player };
   if (view.catchable.length && (difficulty === 'hard' || noise(view, 'catch') > (difficulty === 'easy' ? 0.8 : 0.3))) return { type: 'catch', player, target: view.catchable[0] };

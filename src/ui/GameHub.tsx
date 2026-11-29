@@ -9,7 +9,7 @@ function GameTile({game}:{game:LibraryGame}) {
   return <li>
     <a className="hub-game-card" href={`?game=${encodeURIComponent(game.id)}`}>
       <div className={`hub-game-art hub-game-art-${game.id}`} aria-hidden="true">
-        {game.id==='uno'?<>
+        {game.cover?<img src={game.cover} width={1200} height={800} loading="lazy" alt=""/>:game.id==='uno'?<>
           <div className="hub-card-stack">
             <div><CardArt face={{color:'blue',kind:'reverse'}}/></div>
             <div><CardArt face={{color:'yellow',kind:'number',value:5}}/></div>

@@ -1,7 +1,7 @@
 /** Engine protocol. Full GameState belongs to the authority; UIs and bots receive PlayerView only. */
 export type Color = 'red' | 'yellow' | 'green' | 'blue' | 'pink' | 'teal' | 'orange' | 'purple';
 export type CardColor = Color | 'wild';
-export type GameMode = 'classic' | 'custom' | 'express' | 'all-wild' | 'flip' | 'no-mercy' | 'flex';
+export type GameMode = 'classic' | 'custom' | 'express' | 'all-wild' | 'flip' | 'no-mercy' | 'flex' | 'fuse-cats';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export interface CardFace { color: CardColor; kind: string; value?: number; altColor?: Color; powerFlip?: boolean; }
 export interface Card { id: string; face: CardFace; back?: CardFace; }
@@ -21,6 +21,7 @@ export interface PendingEffect {
 }
 export type Phase = 'turn' | 'drawn' | 'choose-color' | 'choose-target' | 'challenge' | 'round-over' | 'stalled';
 export interface GameStats { turns: number; played: number[]; drawn: number[]; challenges: number[]; catches: number[]; reshuffles: number; }
+export interface FuseStatus { length: number; lives: number[]; usedTool: boolean; shield: boolean; }
 export interface GameState {
   version: 1; mode: GameMode; seed: string; rng: number; revision: number;
   players: Player[]; deck: Card[]; discard: Card[]; removed: Card[];
@@ -34,10 +35,12 @@ export interface GameState {
   privateReveal: { viewer: number; player: number; cards: CardFace[]; guilty: boolean; revision: number } | null;
   /** Consecutive no-card draws. A genuine exhausted-card deadlock never invents a winner. */
   emptyPasses: number;
+  fuse?: FuseStatus;
 }
 export type GameAction =
   | { type: 'play'; player: number; cardId: string; color?: Color; target?: number; uno?: boolean; flex?: boolean }
   | { type: 'draw'; player: number }
+  | { type: 'risk-draw'; player: number }
   | { type: 'pass'; player: number }
   | { type: 'choose-color'; player: number; color: Color }
   | { type: 'choose-target'; player: number; target: number; uno?: boolean }
@@ -64,6 +67,7 @@ export interface PlayerView {
   logs: GameLog[]; stats: GameStats;
   challengeReveal: { player: number; cards: CardFace[]; guilty: boolean } | null;
   notice: string; ruleSummary: string[];
+  fuse?: FuseStatus;
 }
 export interface ActionResult { state: GameState; error?: string; }
 export interface EngineAdapter {

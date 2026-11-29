@@ -166,7 +166,7 @@ a.brand { color: var(--text); text-decoration: none; }
 
 .hub-games {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 205px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
   gap: 15px;
   list-style: none;
   padding: 0;
@@ -211,6 +211,8 @@ a.brand { color: var(--text); text-decoration: none; }
 .hub-game-art-uno {
   background: radial-gradient(ellipse at 62% 52%, #276259, #193b3b 51%, #143039 95%);
 }
+
+.hub-game-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 49%; }
 
 .hub-game-art-uno::before {
   content: '';
@@ -315,7 +317,7 @@ a.brand { color: var(--text); text-decoration: none; }
   .hub-hero-copy p { margin: 15px 0 17px; }
   .hub-hero-art { aspect-ratio: 1.75; border-radius: 14px; }
   .hub-search { width: 100%; }
-  .hub-games { grid-template-columns: repeat(auto-fill,minmax(min(100%,143px),1fr)); gap: 11px; }
+  .hub-games { grid-template-columns: repeat(auto-fit,minmax(min(100%,143px),1fr)); gap: 11px; }
   .hub-games > li:only-child .hub-game-card { grid-template-columns: 1fr; grid-template-rows: 137px 1fr; }
   .hub-games > li:only-child .hub-game-info { padding: 15px; }
   .hub-games > li:only-child .hub-card-stack { scale: 1.07; }

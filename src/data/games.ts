@@ -1,3 +1,5 @@
+import { FUSE_CATS, FUSE_TITLE } from './fuse-cats.ts';
+
 export interface LibraryGame {
   id: string;
   title: string;
@@ -5,6 +7,7 @@ export interface LibraryGame {
   description: string;
   audience: string;
   searchTerms: string[];
+  cover?: string;
 }
 
 export const LIBRARY_GAMES: readonly LibraryGame[] = [
@@ -15,6 +18,15 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     description: 'Ghép màu, đổi chiều và hô UNO khi chỉ còn một lá.',
     audience: '2–4 người online hoặc chơi với bot',
     searchTerms: ['Classic', 'Flip', 'No Mercy', 'All Wild', 'Flex', 'Express', '7–0'],
+  },
+  {
+    id: FUSE_CATS,
+    title: FUSE_TITLE,
+    type: 'Game thẻ bài sinh tồn',
+    description: 'Bốc bài, chuyền ngòi và sống sót khi cả bàn dùng chung một sợi dây cháy.',
+    audience: '2–4 người online hoặc chơi với bot',
+    searchTerms: ['mèo', 'dây cháy', 'bốc liều'],
+    cover: '/fuse-cats.jpg',
   },
 ];
 

@@ -6,5 +6,6 @@ import './ui/action-effects.css';
 import './ui/customization.css';
 import './ui/room-feedback.css';
 import './ui/game-hub.css';
+import './ui/fuse-cats.css';
 
 createRoot(document.getElementById('root')!).render(<App/>);
