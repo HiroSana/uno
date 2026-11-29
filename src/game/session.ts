@@ -1,14 +1,11 @@
 import { createGame, applyAction, getPlayerView } from './index.ts';
 import { serializeGame, deserializeGame } from './core.ts';
 import { chooseBotAction } from './bot.ts';
-import { isForgeMode } from './forge-rules.ts';
 import type { Difficulty, GameAction, GameMode, GameState, PlayerView } from './types.ts';
 
 export interface SessionConfig { mode:GameMode; seats:number; difficulty:Difficulty; goal:number; seed:string; }
 export interface SavedSession { schema:1; engine:string; config:SessionConfig; round:number; savedAt:number; }
 export const SAVE_KEY='boardgems.game.v1';
-const FORGE_SAVE_KEY='boardgems.forge.v1';
-const saveKey=(mode:GameMode)=>isForgeMode(mode)?FORGE_SAVE_KEY:SAVE_KEY;
 /** Browser-local authority. The React UI and each bot receive their own projection only. */
 export class LocalSession {
   private state:GameState;
@@ -46,15 +43,15 @@ export class LocalSession {
     this.state.scores=scores;this.save();
   }
   save():boolean {
-    try {localStorage.setItem(saveKey(this.config.mode),JSON.stringify({schema:1,engine:serializeGame(this.state),config:this.config,round:this.round,savedAt:Date.now()} satisfies SavedSession));return true;}catch{return false;}
+    try {localStorage.setItem(SAVE_KEY,JSON.stringify({schema:1,engine:serializeGame(this.state),config:this.config,round:this.round,savedAt:Date.now()} satisfies SavedSession));return true;}catch{return false;}
   }
 }
-export function readSave(mode:GameMode='classic'):SavedSession|null {
+export function readSave():SavedSession|null {
   try {
-    const s=JSON.parse(localStorage.getItem(saveKey(mode))||'null') as SavedSession|null;
+    const s=JSON.parse(localStorage.getItem(SAVE_KEY)||'null') as SavedSession|null;
     if(!s||s.schema!==1||!s.config||!['easy','normal','hard'].includes(s.config.difficulty)||!Number.isInteger(s.round)||s.round<1)return null;
     const game=deserializeGame(s.engine);
-    if(game.mode!==s.config.mode||game.players.length!==s.config.seats||isForgeMode(game.mode)!==isForgeMode(mode))return null;
+    if(game.mode!==s.config.mode||game.players.length!==s.config.seats)return null;
     return s;
   }catch{return null;}
 }

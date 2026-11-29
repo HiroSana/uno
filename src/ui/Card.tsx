@@ -1,5 +1,4 @@
 import type { CardFace } from '../game/types.ts';
-import { forgeTool } from '../game/forge-rules.ts';
 
 export const COLORS:Record<string,{name:string;symbol:string;hex:string}> = {
   red:{name:'Đỏ',symbol:'●',hex:'#f05b52'},yellow:{name:'Vàng',symbol:'◆',hex:'#f4c64e'},
@@ -24,8 +23,6 @@ export const KIND_NAMES:Record<string,string> = {
   'flex-wild4':'Wild +4 / Flex: chọn người rút 4','flex-all2':'Đổi màu / Flex: tất cả rút 2','wild-flip':'Đổi màu và lật Power',
 };
 export function faceLabel(face:CardFace) {
-  const tool=forgeTool(face.kind);
-  if(tool)return `${tool.name} · ${tool.heat>0?'+':''}${tool.heat} nhiệt · +${tool.gain} pha lê`;
   const main = `${face.kind==='number'?face.value:KIND_NAMES[face.kind]||face.kind}${face.color!=='wild'?` · ${COLORS[face.color]?.name||face.color}`:''}`;
   const secondary = face.altColor ? ` · Màu phụ Flex: ${COLORS[face.altColor]?.name||face.altColor}; lượt sau theo màu chính` : '';
   const power = face.powerFlip ? ' · Bắt buộc đảo trạng thái Power khi đánh' : '';
@@ -39,13 +36,6 @@ export function cardMark(face:CardFace) {
 export function CardArt({face,back=false,small=false,large=false,className=''}:{face?:CardFace;back?:boolean;small?:boolean;large?:boolean;className?:string}) {
   if(back||!face) return <div className={`playing-card card-back ${small?'small':''} ${large?'large':''} ${className}`} aria-label="Lá úp"><div className="card-back-frame"><span className="back-gem">◇</span><b>board<br/>gems</b><span className="back-spark">✦</span></div></div>;
   const col=COLORS[face.color]||COLORS.wild;
-  const tool=forgeTool(face.kind);
-  if(tool)return <div className={`playing-card forge-tool-face ${small?'small':''} ${large?'large':''} ${className}`} style={{'--tool-color':col.hex} as React.CSSProperties} role="img" aria-label={faceLabel(face)}>
-    <span className="forge-card-heat">{tool.heat>0?'+':''}{tool.heat}°</span>
-    <strong aria-hidden="true">{tool.symbol}</strong>
-    <span className="forge-card-name">{tool.name}</span>
-    <span className="forge-card-gain">+{tool.gain} ◆</span>
-  </div>;
   const mark=cardMark(face);
   return <div className={`playing-card color-${face.color} kind-${face.kind} ${small?'small':''} ${large?'large':''} ${className}`} style={{'--card-color':col.hex} as React.CSSProperties} role="img" aria-label={faceLabel(face)}>
     <div className="card-corner top"><b>{mark}</b><span>{col.symbol}</span></div>

@@ -88,6 +88,9 @@ function memberFor(room: RoomRecord, tokenHash: string): RoomMember {
   return member;
 }
 function requireOpen(room:RoomRecord):void {
+  if(!Object.hasOwn(engines,room.mode)||!engines[room.mode]){
+    fail(410,'ROOM_EXPIRED','Chế độ của phòng này đã được gỡ khỏi bàn chơi.');
+  }
   if(room.closedAt!==undefined)fail(410,'ROOM_EXPIRED','Phòng đã đóng vì không có hoạt động trong 1 phút.');
 }
 function snapshot(room: RoomRecord, member: RoomMember, serverTime=Date.now()): RoomSnapshot {
@@ -111,7 +114,7 @@ function gameAction(value: unknown, player: number): GameAction {
   const type = raw.type;
   if (typeof type !== 'string') fail(400, 'INVALID_ACTION', 'Hành động cần có loại hợp lệ.');
   const allowed: Record<string, string[]> = {
-    play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], pass: [], bank: [],
+    play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], pass: [],
     'choose-color': ['color'], 'choose-target': ['target', 'uno'],
     challenge: [], accept: [], uno: [], catch: ['target'],
   };

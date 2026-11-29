@@ -1,6 +1,5 @@
 import type { Card, Color, Difficulty, GameAction, PlayerView } from './types.ts';
 import { hashSeed } from './core.ts';
-import { FORGE_VARIANTS, forgeTool, isForgeMode } from './forge-rules.ts';
 
 /** Deterministic strategy noise from information this seat may know. Never accepts GameState. */
 function noise(view: PlayerView, salt: string): number {
@@ -92,22 +91,6 @@ function useFlex(view: PlayerView, card: Card, difficulty: Difficulty): boolean 
 export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'normal'): GameAction | null {
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
-  if(isForgeMode(view.mode)&&view.forge){
-    if(view.current!==player)return null;
-    const forge=view.forge, variant=FORGE_VARIANTS[view.mode];
-    const held=forge.shards[player];
-    const bonus=variant.bonusThreshold!==null&&held>=variant.bonusThreshold?2:0;
-    const candidates=view.hand.flatMap(card=>{
-      const tool=forgeTool(card.face.kind);
-      if(!tool||forge.heat+tool.heat>=forge.limit)return [];
-      const value=difficulty==='easy'?noise(view,card.id):tool.gain-tool.heat*(difficulty==='hard'?.7:.35)+noise(view,card.id)*.2;
-      return [{card,value}];
-    }).sort((first,second)=>second.value-first.value);
-    if(forge.canBank&&(view.scores[player]+held+bonus>=forge.target||held+bonus>=5||forge.turnsLeft<=view.players.length||!candidates.length))return {type:'bank',player};
-    if(candidates.length)return {type:'play',player,cardId:candidates[0].card.id};
-    if(view.canDraw)return {type:'draw',player};
-    return view.hand.length?{type:'play',player,cardId:view.hand[0].id}:null;
-  }
   const callsUno = difficulty === 'hard' || noise(view, 'uno') > (difficulty === 'easy' ? 0.22 : 0.06);
   if (view.canCallUno && callsUno) return { type: 'uno', player };
   if (view.catchable.length && (difficulty === 'hard' || noise(view, 'catch') > (difficulty === 'easy' ? 0.8 : 0.3))) return { type: 'catch', player, target: view.catchable[0] };

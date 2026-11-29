@@ -46,27 +46,6 @@ async function start(s: Setup) {
   assert.equal(result.status, 200, JSON.stringify(result.data));
   return result.data.room!;
 }
-
-test('Forge rooms authorize four independent seats and synchronize their crystals and tools', async () => {
-  const s=await setup('forge-night',4);
-  try{
-    const started=await start(s);
-    assert.equal(started.members.length,4);
-    assert.equal(started.view?.forge?.target,14);
-    const seat=started.view!.current;
-    const actor=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[seat])).data.room!;
-    const used=await s.call(`/${s.code}/action`,'POST',{
-      actionId:actionId(),expectedRevision:actor.view!.revision,action:{type:'play',cardId:actor.view!.playableIds[0]},
-    },s.tokens[seat]);
-    assert.equal(used.status,200);
-    assert.equal(used.data.room!.view!.hand.length,3);
-    const peer=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[(seat+1)%4])).data.room!;
-    assert.deepEqual(peer.view!.forge!.shards,used.data.room!.view!.forge!.shards);
-    assert.equal(peer.view!.forge!.heat,used.data.room!.view!.forge!.heat);
-    assert.equal(peer.view!.hand.length,4);
-    assertPrivate(peer,s.tokens);
-  }finally{s.sqlite.close();}
-});
 function withoutPlayer(action: GameAction): Omit<GameAction, 'player'> {
   const { player: _player, ...rest } = action;
   return rest;

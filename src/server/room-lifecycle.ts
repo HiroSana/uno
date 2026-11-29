@@ -1,7 +1,5 @@
 import { applyAction, getPlayerView } from '../game/index.ts';
 import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts';
-import { finishForge } from '../game/forge.ts';
-import { isForgeMode } from '../game/forge-rules.ts';
 import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
 import type { GameAction, GameState } from '../game/types.ts';
 import type { RoomMember, RoomRecord } from './types.ts';
@@ -47,7 +45,6 @@ function skipTimedTurn(game:GameState, announce=true):GameState {
     game.emptyPasses=0;
     clearWindows(game);
     if(game.privateReveal?.viewer===player)game.privateReveal=null;
-    if(isForgeMode(game.mode))finishForge(game,game.mode,player);
   }
   if(announce)logEvent(game,'timeout',`${game.players[player].name} hết 10 giây!${game.phase==='round-over'?'':' Chuyển lượt.'}`,player);
   return game;
@@ -77,7 +74,6 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     player.eliminated=true;
     player.forfeited=true;
     player.unoDeclared=false;
-    if(game.forge)game.forge.shards[seat]=0;
     if(game.privateReveal?.viewer===seat)game.privateReveal=null;
   }
   for(const seat of departedSeats)if(seat!==oldCurrent)eliminate(seat);

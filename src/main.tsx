@@ -5,6 +5,5 @@ import './ui/card-effects.css';
 import './ui/action-effects.css';
 import './ui/customization.css';
 import './ui/room-feedback.css';
-import './ui/forge.css';
 
 createRoot(document.getElementById('root')!).render(<App/>);
