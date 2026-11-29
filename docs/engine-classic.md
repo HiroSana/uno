@@ -14,17 +14,19 @@ Engine mô phỏng rút lá chọn người chia bài theo số cao nhất; lá 
 
 Lá mở đầu được xử lý theo 41940: Wild Draw Four được trả lại rồi xáo/rút lại; Wild chờ người bên trái chọn màu; Reverse làm người chia đi trước và đảo chiều; Skip bỏ qua người bên trái; Draw Two bắt người đó rút 2 và bỏ lượt. Các số 0/7 mở đầu trong chế độ tùy chỉnh không gây chuyển tay vì chưa có người đánh lá đó.
 
-Trong lượt thường, người chơi được rút tự nguyện dù đang có lá đánh được. Nếu lá mới khớp, họ có quyền đánh đúng lá đó hoặc giữ lại. Sau khi rút, không thể quay sang đánh một lá cũ. Nếu lá mới không khớp, lượt chuyển ngay. Classic không cộng dồn hình phạt, không jump-in và không rút liên tục đến khi khớp.
+Trong lượt thường, người chơi được rút tự nguyện dù đang có lá đánh được. Nếu lá mới khớp, họ có quyền đánh đúng lá đó hoặc giữ lại. Sau khi rút, không thể quay sang đánh một lá cũ. Nếu lá mới không khớp, lượt chuyển ngay.
 
-Wild Draw Four có thể được gửi hợp lệ đến engine ngay cả khi người đánh giữ màu đang áp dụng. Engine lưu bằng chứng riêng từ lúc đánh nhưng không công khai lá hay kết luận trước khi có thách thức. Chỉ người nhận hình phạt có quyền thách thức. Nếu đánh sai, người đánh rút 4 và người thách thức giữ lượt; nếu đánh đúng, người thách thức rút 6 rồi bỏ lượt. Lá số hoặc ký hiệu cùng loại nhưng khác màu, và một Wild khác, không làm +4 sai theo 41940. Màu đã chọn tiếp tục áp dụng sau cả hai kết quả.
+Ván Classic và 7–0 mới dùng luật nhà cộng dồn. Sau +2, người kế có thể nối +2 bất kỳ màu hoặc Wild +4. Sau Wild +4, chỉ Wild +4 nối được. Wild +4 chọn màu rồi chuyển lượt cho người kế xử lý chuỗi. Người nhận phạt rút toàn bộ tổng cộng dồn và mất lượt. Trong phòng online, hết giờ xử lý chuỗi cũng tính là nhận phạt.
 
-Khi thách thức, chỉ đúng người thách thức nhận ảnh chụp tay bài còn lại trước hình phạt. Những người khác chỉ thấy kết quả và số lá. Ảnh chụp hết hiệu lực khi người nhận thực hiện hành động lượt tiếp theo; nó không được đưa vào nhật ký công khai. Engine không gửi seed, thứ tự chồng rút, tay bài đối thủ hoặc cờ `guilty` trong `PlayerView`.
+Ván Classic và 7–0 lưu từ trước khi có luật cộng dồn tiếp tục theo luật cũ đến hết vòng. Theo luật đó, người nhận Wild +4 có thể thách thức. Nếu người đánh còn lá cùng màu, họ rút 4 và người thách thức giữ lượt. Nếu Wild +4 hợp lệ, người thách thức rút 6 rồi mất lượt. Chỉ người thách thức được xem tay bài dùng làm bằng chứng, và quyền xem hết hiệu lực khi họ thực hiện hành động lượt tiếp theo.
+
+Nhật ký công khai chỉ ghi kết quả thách thức và số lá. `PlayerView` không gửi seed, thứ tự chồng rút, tay bài đối thủ hay cờ `guilty` trong hiệu ứng đang chờ.
 
 UNO có thể được hô cùng thao tác đánh hoặc tự cứu sau đó nếu chưa bị bắt lỗi. Cửa sổ bắt lỗi là trạng thái rõ ràng trong engine: nó mở sau khi đánh còn một lá và đóng khi người chơi tiếp theo thực hiện hành động lượt hợp lệ. Một thao tác bị từ chối không làm đóng cửa sổ. Bắt lỗi làm người quên rút 2, không lấy mất lượt của người đang chơi. Đối với hiệu ứng rút bài tự động, giao diện giữ cửa sổ từ sau hiệu ứng đến hành động chủ động kế tiếp; đây là cách biểu diễn lượt trên web để animation không quyết định cơ hội phản ứng.
 
-Hai người: Reverse và Skip trả lượt lại cho người vừa đánh. Sau Draw Two hoặc một Wild Draw Four đã xử lý, lượt cũng trở về người đã đánh. Với nhiều người, Reverse đảo chiều rồi chuyển sang ghế kế theo chiều mới.
+Hai người: Reverse và Skip trả lượt lại cho người vừa đánh. Khi nhận phạt, người rút bỏ lượt và lượt trở về đối thủ. Với nhiều người, Reverse đảo chiều rồi chuyển sang ghế kế theo chiều mới.
 
-Lá cuối vẫn giải quyết hình phạt trước khi ghi nhận thắng và tính điểm. Wild Draw Four cuối tạo một quyết định nhận/thách thức thật, không chấm điểm sớm. Điểm của số là giá trị số; Skip/Reverse/Draw Two là 20; Wild/Wild Draw Four là 50. Điểm các vòng được cộng trong trạng thái; lớp session quyết định chơi một vòng hoặc tiếp tục đến mục tiêu 500.
+Lá cuối vẫn giải quyết hình phạt trước khi ghi nhận thắng và tính điểm. Nếu nhiều người hết bài trong chuỗi, người bỏ hết bài sớm nhất và vẫn còn tay rỗng sau khi xử lý phạt thắng vòng. Điểm của số là giá trị số; Skip/Reverse/Draw Two là 20; Wild/Wild Draw Four là 50. Điểm các vòng được cộng trong trạng thái; lớp session quyết định chơi một vòng hoặc tiếp tục đến mục tiêu 500.
 
 Khi hết chồng rút, giữ lá trên cùng của chồng bỏ, xáo phần còn lại làm chồng rút. Không tạo hay nhân đôi lá. Nếu hoàn toàn không còn bài để rút, engine rút tối đa số lá thực sự tồn tại. Chỉ đánh dấu bế tắc khi không ai có lá đánh được và tất cả đã thử rút mà không còn bài; không gán người thắng bằng giới hạn số lượt. Các mô phỏng kiểm thử có giới hạn để phát hiện lỗi, không thay đổi luật của ứng dụng.
 

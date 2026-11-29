@@ -50,9 +50,9 @@ function scoreCard(view: PlayerView, card: Card, difficulty: Difficulty): number
   }
   if (face.kind === 'wild-reverse4' && view.players.filter(p => !p.eliminated).length === 2) score -= 25;
   if (view.pending?.kind === 'stack') {
-    const amount = ({ draw2: 2, draw4: 4, 'wild-reverse4': 4, wild6: 6, wild10: 10 } as Record<string, number>)[face.kind] ?? 0;
+    const amount = ({ draw2: 2, draw4: 4, wild4: 4, 'wild-reverse4': 4, wild6: 6, wild10: 10 } as Record<string, number>)[face.kind] ?? 0;
     const target = face.kind === 'wild-reverse4' ? view.players[previousSeat(view)] : next;
-    if (target.count + (view.pending.amount ?? 0) + amount >= 25) score += 20;
+    if (view.mode === 'no-mercy' && target.count + (view.pending.amount ?? 0) + amount >= 25) score += 20;
     if (difficulty === 'hard') score -= amount * 0.15; // Keep stronger responses when the cheaper stack is sufficient.
   }
   if (difficulty === 'hard') {

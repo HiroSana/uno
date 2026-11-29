@@ -6,7 +6,7 @@ export type Difficulty = 'easy' | 'normal' | 'hard';
 export interface CardFace { color: CardColor; kind: string; value?: number; altColor?: Color; powerFlip?: boolean; }
 export interface Card { id: string; face: CardFace; back?: CardFace; }
 export interface Player { id: string; name: string; hand: Card[]; unoDeclared: boolean; eliminated?: boolean; forfeited?: boolean; power?: boolean; }
-export interface CustomRules { sevenZero?: boolean; }
+export interface CustomRules { sevenZero?: boolean; stacking?: boolean; }
 export interface GameOptions {
   mode?: GameMode; seed: string | number;
   players?: number | string[]; dealer?: number; custom?: CustomRules;

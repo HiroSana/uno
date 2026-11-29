@@ -17,8 +17,17 @@ export interface ClassicConfig {
   drawKind: string; drawAmount: number; wildKind: string; wildAmount: number; ruleSummary?: string[];
 }
 export const CLASSIC_CONFIG: ClassicConfig = { deckFactory: createClassicDeck, dealCount: 7, maxPlayers: 10, drawKind: 'draw2', drawAmount: 2, wildKind: 'wild4', wildAmount: 4 };
+const CLASSIC_STACK_RULE = '+2 và Wild +4 cộng dồn với lá bằng hoặc cao hơn lá phạt trước, bất kể màu. Người nhận rút toàn bộ và mất lượt.';
+
+function stackAmount(face: CardFace): number {
+  if (face.kind === 'draw2') return 2;
+  if (face.kind === 'wild4') return 4;
+  return 0;
+}
 export function isClassicPlayable(state: GameState, card: Card): boolean {
-  const face = faceOf(state, card), top = faceOf(state, state.discard.at(-1)!);
+  const face = faceOf(state, card);
+  if (state.pending?.kind === 'stack') return stackAmount(face) >= state.pending.lastAmount!;
+  const top = faceOf(state, state.discard.at(-1)!);
   return face.color === 'wild' || face.color === state.activeColor || (face.kind === top.kind && (face.kind !== 'number' || face.value === top.value));
 }
 function clearWindows(state: GameState): void { state.unoWindow = null; state.unoWindows = []; }
@@ -34,8 +43,17 @@ function setUnoWindows(state: GameState, candidates: number[], declaredPlayer?: 
   state.unoWindows = result.filter(w => !state.players[w.player].unoDeclared);
   state.unoWindow = state.unoWindows[0] ?? null;
 }
-function checkWinner(state: GameState): void {
-  if (state.phase === 'challenge') return;
+function checkWinner(state: GameState, stackFinisher?: number): void {
+  if (state.phase === 'challenge' || state.pending?.kind === 'stack') return;
+  if (stackFinisher !== undefined) {
+    // Resolve in the order players emptied their hands, even if the stack wrapped round.
+    let seat = stackFinisher;
+    for (let i = 0; i < state.players.length; i++, seat = nextPlayer(state, seat)) {
+      const player = state.players[seat];
+      if (!player.eliminated && player.hand.length === 0) { finishRound(state, seat); return; }
+    }
+    return;
+  }
   const winner = state.players.findIndex(p => !p.eliminated && p.hand.length === 0);
   if (winner >= 0) finishRound(state, winner);
 }
@@ -43,7 +61,10 @@ export function createClassicGame(options: GameOptions, config: ClassicConfig = 
   const mode = config.mode ?? (options.mode === 'custom' || options.custom?.sevenZero ? 'custom' : 'classic');
   const count = Array.isArray(options.players) ? options.players.length : options.players ?? 4;
   if (count > config.maxPlayers) throw new Error(`Chế độ này hỗ trợ tối đa ${config.maxPlayers} người.`);
-  const state = createBase({ ...options, custom: mode === 'custom' ? { sevenZero: !!options.custom?.sevenZero } : {} }, config.deckFactory(), mode, config.dealCount);
+  const state = createBase({ ...options, custom: {
+    ...(mode === 'custom' ? { sevenZero: !!options.custom?.sevenZero } : {}),
+    ...(mode === 'classic' || mode === 'custom' ? { stacking: true } : {}),
+  } }, config.deckFactory(), mode, config.dealCount);
   let card = state.deck.pop()!;
   while (card.face.kind === config.wildKind) { state.deck.push(card); state.deck = shuffle(state, state.deck); card = state.deck.pop()!; }
   state.discard.push(card);
@@ -66,7 +87,7 @@ export function createClassicGame(options: GameOptions, config: ClassicConfig = 
 }
 function reject(state: GameState, error: string): ActionResult { return { state, error }; }
 export function actClassic(original: GameState, action: GameAction, config: ClassicConfig = CLASSIC_CONFIG): ActionResult {
-  if (!action || !Number.isInteger(action.player) || !original.players[action.player]) return reject(original, 'Người chơi không hợp lệ.');
+  if (!action || !Number.isInteger(action.player) || !original.players[action.player] || original.players[action.player].eliminated) return reject(original, 'Người chơi không hợp lệ.');
   if (action.type === 'play' && ((action.uno !== undefined && typeof action.uno !== 'boolean') || (action.flex !== undefined && typeof action.flex !== 'boolean'))) return reject(original, 'Tùy chọn đánh bài không hợp lệ.');
   if (original.phase === 'round-over' || original.phase === 'stalled') return reject(original, 'Vòng này đã kết thúc. Hãy bắt đầu vòng mới.');
   const state = structuredClone(original);
@@ -91,6 +112,16 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
     return { state };
   }
   if (!isMyTurn) return reject(original, 'Chưa đến lượt bạn.');
+  const stack = state.pending?.kind === 'stack' ? state.pending : null;
+  if (stack && action.type !== 'play') {
+    if (action.type !== 'accept') return reject(original, 'Hãy cộng dồn bằng một lá phạt hợp lệ hoặc nhận toàn bộ bài phạt.');
+    clearWindows(state); state.stats.turns++;
+    const count = drawCards(state, action.player, stack.amount!).length;
+    state.current = nextPlayer(state); state.pending = null; state.emptyPasses = 0;
+    logEvent(state, 'draw', `${actor.name} nhận phạt +${stack.amount}: rút ${count} lá và mất lượt.`, action.player, undefined, count);
+    checkWinner(state, stack.finisher);
+    return { state };
+  }
   if (action.type === 'choose-color') {
     if (state.phase !== 'choose-color' || state.pending?.kind !== 'opening-color' || !CLASSIC_COLORS.includes(action.color)) return reject(original, 'Chưa cần chọn màu hoặc màu không hợp lệ.');
     state.activeColor = action.color; state.phase = 'turn'; state.pending = null;
@@ -148,14 +179,14 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
   if (index < 0) return reject(original, 'Lá này không nằm trong tay bạn.');
   const card = actor.hand[index], face = card.face;
   if (state.phase === 'drawn' && state.drawnCardId !== card.id) return reject(original, 'Sau khi rút, chỉ được đánh đúng lá vừa rút.');
-  if (!isClassicPlayable(state, card)) return reject(original, `Lá này không khớp màu ${COLOR_NAMES[state.activeColor]}, số hoặc ký hiệu trên bàn.`);
+  if (!isClassicPlayable(state, card)) return reject(original, stack ? `Chỉ cộng dồn bằng lá phạt từ +${stack.lastAmount} trở lên.` : `Lá này không khớp màu ${COLOR_NAMES[state.activeColor]}, số hoặc ký hiệu trên bàn.`);
   if (face.color === 'wild' && (!action.color || !CLASSIC_COLORS.includes(action.color))) return reject(original, 'Hãy chọn một màu cho lá Wild.');
   const swap = !!state.custom.sevenZero && face.kind === 'number' && face.value === 7;
   if (swap && (action.target === undefined || !Number.isInteger(action.target) || !state.players[action.target] || state.players[action.target].eliminated || action.target === action.player)) return reject(original, 'Lá 7 cần chọn một đối thủ để đổi tay bài.');
   if (state.phase === 'turn') state.stats.turns++;
   clearWindows(state);
   const oldColor = state.activeColor;
-  const guilty = face.kind === config.wildKind && actor.hand.some(c => c.id !== card.id && c.face.color === oldColor);
+  const guilty = !state.custom.stacking && face.kind === config.wildKind && actor.hand.some(c => c.id !== card.id && c.face.color === oldColor);
   actor.hand.splice(index, 1); state.discard.push(card); state.stats.played[action.player]++;
   actor.unoDeclared = false; state.drawnCardId = null; state.phase = 'turn'; state.emptyPasses = 0;
   state.activeColor = face.color === 'wild' ? action.color! : face.color;
@@ -174,7 +205,12 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
     for (const i of unoCandidates) { state.players[nextPlayer(state, i)].hand = hands[i]; state.players[i].unoDeclared = false; }
     logEvent(state, 'rotate', 'Mọi người chuyền tay bài theo chiều chơi.', action.player);
   }
-  if (face.kind === 'reverse') {
+  const amount = state.custom.stacking ? stackAmount(face) : 0;
+  if (amount) {
+    state.current = nextPlayer(state, action.player);
+    const finisher = stack?.finisher ?? (actor.hand.length === 0 ? action.player : undefined);
+    state.pending = { kind: 'stack', player: state.current, offender: action.player, amount: (stack?.amount ?? 0) + amount, lastAmount: amount, ...(finisher !== undefined ? { finisher } : {}) };
+  } else if (face.kind === 'reverse') {
     state.direction = state.direction === 1 ? -1 : 1;
     state.current = livingSeats(state).length === 2 ? action.player : nextPlayer(state, action.player);
     logEvent(state, 'reverse', livingSeats(state).length === 2 ? 'Hai người: Đổi chiều có tác dụng Mất lượt.' : 'Chiều chơi đã đảo ngược.', action.player);
@@ -195,9 +231,11 @@ export function actClassic(original: GameState, action: GameAction, config: Clas
 }
 export function viewClassic(state: GameState, player: number, config: ClassicConfig = CLASSIC_CONFIG): PlayerView {
   const myTurn = player === state.current, me = state.players[player];
-  const summary = [...(config.ruleSummary ?? ['108 lá · chia 7 lá · khớp màu, số hoặc ký hiệu', 'Rút 1 lá; chỉ đánh lá vừa rút hoặc bỏ qua', '+4 được bluff và bị thách thức · không cộng dồn', 'Hô UNO khi còn 1 lá · bị bắt lỗi rút 2'])];
+  const summary = [...(config.ruleSummary ?? ['108 lá · chia 7 lá · khớp màu, số hoặc ký hiệu', 'Rút 1 lá; chỉ đánh lá vừa rút hoặc bỏ qua', state.custom.stacking ? CLASSIC_STACK_RULE : '+4 được bluff và bị thách thức · không cộng dồn', 'Hô UNO khi còn 1 lá · bị bắt lỗi rút 2'])];
   if (state.custom.sevenZero) summary.push('Luật nhà 7–0: đổi/chuyền tay bài trước khi xét thắng');
+  const stack = state.pending?.kind === 'stack' ? state.pending : null;
   let notice = myTurn ? 'Đến lượt bạn. Chọn lá sáng viền hoặc rút một lá.' : `Đang đến lượt ${state.players[state.current].name}.`;
+  if (stack) notice = myTurn ? `Nhận +${stack.amount} hoặc nối bằng lá phạt từ +${stack.lastAmount} trở lên.` : `${state.players[state.current].name} đang xử lý ${stack.amount} lá phạt.`;
   if (state.phase === 'drawn') notice = myTurn ? 'Bạn chỉ được đánh lá vừa rút hoặc chọn Bỏ qua.' : `${state.players[state.current].name} đang quyết định với lá vừa rút.`;
   if (state.phase === 'choose-color') notice = myTurn ? 'Lá mở đầu là Wild. Bạn chọn màu bắt đầu.' : `${state.players[state.current].name} đang chọn màu mở đầu.`;
   if (state.phase === 'challenge') notice = myTurn ? `Bạn nhận +${config.wildAmount}. Chấp nhận rút ${config.wildAmount} hoặc thách thức; thách thức sai sẽ rút ${config.wildAmount + 2}.` : `${state.players[state.current].name} đang quyết định nhận hay thách thức +${config.wildAmount}.`;
@@ -206,18 +244,18 @@ export function viewClassic(state: GameState, player: number, config: ClassicCon
   const view = baseView(state, player, { notice, ruleSummary: summary });
   if (myTurn && ['turn', 'drawn'].includes(state.phase)) {
     view.playableIds = me.hand.filter(c => (state.phase !== 'drawn' || c.id === state.drawnCardId) && isClassicPlayable(state, c)).map(c => c.id);
-    view.canDraw = state.phase === 'turn'; view.canPass = state.phase === 'drawn';
+    view.canDraw = state.phase === 'turn' && !stack; view.canPass = state.phase === 'drawn';
     for (const card of me.hand) {
       const face = card.face;
       view.requirements[card.id] = {
         ...(face.color === 'wild' ? { color: true } : {}),
-        ...(face.kind === config.wildKind && me.hand.some(c => c.id !== card.id && c.face.color === state.activeColor) ? { bluff: true } : {}),
+        ...(!state.custom.stacking && face.kind === config.wildKind && me.hand.some(c => c.id !== card.id && c.face.color === state.activeColor) ? { bluff: true } : {}),
         ...(state.custom.sevenZero && face.kind === 'number' && face.value === 7 ? { target: true } : {}),
       };
     }
   }
   view.catchable = windows(state).filter(w => w.player !== player && state.players[w.player].hand.length === 1 && !state.players[w.player].unoDeclared).map(w => w.player);
-  view.canChallenge = myTurn && state.phase === 'challenge'; view.canAccept = view.canChallenge;
+  view.canChallenge = myTurn && state.phase === 'challenge'; view.canAccept = myTurn && (!!stack || view.canChallenge);
   return view;
 }
 export const classicAdapter: EngineAdapter = { create: createClassicGame, act: actClassic, view: viewClassic };

@@ -88,14 +88,15 @@ test('Server advances an expired turn exactly once even when players poll concur
   }finally{s.sqlite.close();}
 });
 
-test('A timed-out penalty target receives the existing stack before the turn moves', async () => {
+for(const mode of ['classic','no-mercy'])test(`${mode}: a timed-out penalty target receives the stack before the turn moves`, async () => {
   let time=100_000;
-  const s=await setup('no-mercy',3,undefined,()=>time);
+  const s=await setup(mode,3,undefined,()=>time);
   try{
     const started=await start(s);
     const room=(await s.store.get(s.code))!;
     const actor=room.game!.current;
     const before=room.game!.players[actor].hand.length;
+    room.game!.phase='turn';
     room.game!.pending={kind:'stack',player:actor,offender:(actor+2)%3,amount:8,lastAmount:4};
     assert.equal(await s.store.compareAndSwap(room.version,{...room,version:room.version+1}),true);
     time+=10_000;
@@ -271,15 +272,15 @@ test('Actor derives from token; illegal/out-of-turn requests never mutate; dupli
   } finally { s.sqlite.close(); }
 });
 
-async function prepareChallenge(s: Setup): Promise<GameState> {
+async function prepareClassicRoom(s: Setup, hands: CardFace[][], legacy=false): Promise<GameState> {
   const room = (await s.store.get(s.code))!, game = room.game!;
   const pool = [...game.deck, ...game.discard, ...game.players.flatMap(p => p.hand)];
   const take = (wanted: CardFace) => {
     const index = pool.findIndex(c => c.face.color === wanted.color && c.face.kind === wanted.kind && c.face.value === wanted.value);
     assert.ok(index >= 0); return pool.splice(index, 1)[0];
   };
-  game.players[0].hand = [take({ color: 'wild', kind: 'wild4' }), take({ color: 'red', kind: 'number', value: 2 })];
-  game.players[1].hand = [take({ color: 'blue', kind: 'number', value: 4 }), take({ color: 'yellow', kind: 'number', value: 3 })];
+  game.players.forEach((player, seat) => { player.hand = hands[seat].map(take); });
+  if (legacy) delete game.custom.stacking;
   game.discard = [take({ color: 'red', kind: 'number', value: 5 })]; game.deck = pool;
   game.current = 0; game.activeColor = 'red'; game.direction = 1; game.phase = 'turn'; game.pending = null;
   game.drawnCardId = null; game.unoWindow = null; game.unoWindows = []; game.privateReveal = null;
@@ -288,10 +289,47 @@ async function prepareChallenge(s: Setup): Promise<GameState> {
   return game;
 }
 
+test('Classic online rooms use the same minimum card value and total penalty for every seat', async () => {
+  const s = await setup('classic', 4);
+  try {
+    await start(s);
+    const game = await prepareClassicRoom(s, [
+      [{ color: 'red', kind: 'draw2' }, { color: 'green', kind: 'number', value: 2 }],
+      [{ color: 'wild', kind: 'wild4' }, { color: 'blue', kind: 'number', value: 4 }],
+      [{ color: 'blue', kind: 'draw2' }, { color: 'wild', kind: 'wild4' }, { color: 'yellow', kind: 'number', value: 3 }],
+      [{ color: 'yellow', kind: 'draw2' }, { color: 'green', kind: 'number', value: 9 }],
+    ]);
+    const send = async (seat: number, revision: number, action: Record<string, unknown>) => s.call(`/${s.code}/action`, 'POST', {
+      actionId: actionId(), expectedRevision: revision, action,
+    }, s.tokens[seat]);
+    const first = await send(0, game.revision, { type: 'play', cardId: game.players[0].hand[0].id, uno: true });
+    assert.equal(first.status, 200);
+    assert.equal(first.data.room!.view!.pending?.amount, 2);
+    const second = await send(1, first.data.room!.view!.revision, { type: 'play', cardId: game.players[1].hand[0].id, color: 'blue', uno: true });
+    assert.equal(second.status, 200);
+    assert.equal(second.data.room!.view!.pending?.amount, 6);
+    const revision = second.data.room!.view!.revision;
+    const lower = await send(2, revision, { type: 'play', cardId: game.players[2].hand[0].id });
+    assert.equal(lower.status, 422);
+    const third = await send(2, revision, { type: 'play', cardId: game.players[2].hand[1].id, color: 'yellow' });
+    assert.equal(third.status, 200);
+    assert.equal(third.data.room!.view!.pending?.amount, 10);
+    const received = await send(3, third.data.room!.view!.revision, { type: 'accept' });
+    assert.equal(received.status, 200);
+    const view = received.data.room!.view!;
+    assert.equal(view.hand.length, game.players[3].hand.length + 10);
+    assert.equal(view.pending, null);
+    assert.equal(view.current, 0);
+  } finally { s.sqlite.close(); }
+});
+
 test('Pending challenge guilt and hands stay private; only the challenger receives its authorized reveal', async () => {
   const s = await setup();
   try {
-    await start(s); const game = await prepareChallenge(s);
+    await start(s); const game = await prepareClassicRoom(s, [
+      [{ color: 'wild', kind: 'wild4' }, { color: 'red', kind: 'number', value: 2 }],
+      [{ color: 'blue', kind: 'number', value: 4 }, { color: 'yellow', kind: 'number', value: 3 }],
+    ], true);
     const played = await s.call(`/${s.code}/action`, 'POST', {
       actionId: actionId(), expectedRevision: game.revision,
       action: { type: 'play', cardId: game.players[0].hand[0].id, color: 'blue', uno: true },

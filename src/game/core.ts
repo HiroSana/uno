@@ -177,15 +177,17 @@ export function deserializeGame(text: string): GameState {
   if (s.mode === 'no-mercy' && (cards.length !== 168 || s.players.length > 6)) throw new Error('No Mercy cần đủ 168 lá, tối đa 6 người.');
   if (s.mode !== 'flip' && s.side !== 'light') throw new Error('Mặt bài không hợp lệ.');
   if (!(s.mode === 'flip' && s.side === 'dark' ? DARK_COLORS : CLASSIC_COLORS).includes(s.activeColor)) throw new Error('Màu hiện tại không hợp lệ.');
-  if (!s.custom || typeof s.custom !== 'object' || (s.custom.sevenZero !== undefined && typeof s.custom.sevenZero !== 'boolean') || (s.mode !== 'custom' && s.custom.sevenZero)) throw new Error('Luật tùy chỉnh không hợp lệ.');
+  const classicMode = s.mode === 'classic' || s.mode === 'custom';
+  if (!s.custom || typeof s.custom !== 'object' || (s.custom.sevenZero !== undefined && typeof s.custom.sevenZero !== 'boolean') || (s.mode !== 'custom' && s.custom.sevenZero) ||
+    (s.custom.stacking !== undefined && (!classicMode || typeof s.custom.stacking !== 'boolean'))) throw new Error('Luật tùy chỉnh không hợp lệ.');
   const validStatsArray = (value: unknown) => Array.isArray(value) && value.length === s.players.length && value.every(integer);
   if (!s.stats || !integer(s.stats.turns) || !integer(s.stats.reshuffles) || ![s.stats.played, s.stats.drawn, s.stats.challenges, s.stats.catches, s.scores].every(validStatsArray) || !integer(s.roundScore) || !Array.isArray(s.logs) || s.logs.length > 100 || !s.logs.every(log => log && integer(log.id) && typeof log.kind === 'string' && typeof log.text === 'string' && log.text.length <= 2000 && (log.player === undefined || seat(log.player)) && (log.card === undefined || validFace(log.card))) || !['turn', 'drawn', 'choose-color', 'choose-target', 'challenge', 'round-over', 'stalled'].includes(s.phase)) throw new Error('Ván lưu thiếu dữ liệu hoặc thống kê bị lỗi.');
   if (s.winner !== null && !seat(s.winner) || (s.phase === 'round-over') !== (s.winner !== null)) throw new Error('Kết quả vòng không hợp lệ.');
   if (s.phase === 'drawn' ? typeof s.drawnCardId !== 'string' || !s.players[s.current].hand.some(c => c.id === s.drawnCardId) : s.drawnCardId !== null) throw new Error('Lá vừa rút không hợp lệ.');
-  const stackPending = s.mode === 'no-mercy' && s.phase === 'turn' && s.pending?.kind === 'stack';
+  const stackPending = s.phase === 'turn' && s.pending?.kind === 'stack';
   const pendingKinds: Partial<Record<GameMode, Record<string, string[]>>> = {
-    classic: { 'choose-color': ['opening-color'], challenge: ['wild4'] },
-    custom: { 'choose-color': ['opening-color'], challenge: ['wild4'] },
+    classic: { 'choose-color': ['opening-color'], challenge: ['wild4'], turn: s.custom.stacking ? ['stack'] : [] },
+    custom: { 'choose-color': ['opening-color'], challenge: ['wild4'], turn: s.custom.stacking ? ['stack'] : [] },
     express: { 'choose-color': ['opening-color'], challenge: ['wild2'] },
     'all-wild': {},
     flip: { 'choose-color': ['opening-color', 'flip-color'], challenge: ['wild2', 'wild-color'] },
@@ -197,7 +199,8 @@ export function deserializeGame(text: string): GameState {
     const p = s.pending;
     if (!p || typeof p.kind !== 'string' || !seat(p.player) || p.player !== s.current || (p.offender !== undefined && !seat(p.offender)) || (p.amount !== undefined && !integer(p.amount)) || (p.returnTo !== undefined && !seat(p.returnTo)) || (p.finisher !== undefined && !seat(p.finisher)) || (p.previousColor && !colors.includes(p.previousColor)) || (p.chosenColor && !colors.includes(p.chosenColor)) || (p.reveal && (!Array.isArray(p.reveal) || !p.reveal.every(validCard)))) throw new Error('Hiệu ứng đang chờ bị lỗi.');
     if (s.phase === 'challenge' && (p.offender === undefined || typeof p.guilty !== 'boolean' || !Array.isArray(p.reveal))) throw new Error('Dữ liệu thách thức bị lỗi.');
-    if (stackPending && (!integer(p.amount) || p.amount! < 2 || ![2, 4, 6, 10].includes(p.lastAmount ?? 0))) throw new Error('Chuỗi cộng dồn bị lỗi.');
+    const stackAmounts = s.mode === 'no-mercy' ? [2, 4, 6, 10] : [2, 4];
+    if (stackPending && (!integer(p.amount) || !stackAmounts.includes(p.lastAmount ?? 0) || p.amount! < p.lastAmount! || p.amount! % 2 !== 0)) throw new Error('Chuỗi cộng dồn bị lỗi.');
   } else if (s.pending !== null) throw new Error('Hiệu ứng không khớp giai đoạn.');
   const validWindow = (w: { player: number; openedAt: number }) => w && seat(w.player) && integer(w.openedAt) && w.openedAt <= s.revision;
   if ((s.unoWindow !== null && !validWindow(s.unoWindow)) || (s.unoWindows !== undefined && (!Array.isArray(s.unoWindows) || !s.unoWindows.every(validWindow)))) throw new Error('Cửa sổ UNO bị lỗi.');

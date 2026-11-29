@@ -24,7 +24,7 @@ Giao diện có ký hiệu phân biệt màu, tùy chọn tương phản cao, gi
 | **Flex** | 2–8 | 104 lá chơi + 8 thẻ Power; chia 7 | Chuyển thể web: Power tách khỏi chồng rút; phân bố lá, màu phụ, biểu tượng và quy ước challenge được công bố. |
 | **Tùy chỉnh 7–0** (`custom`) | 2–10 | 108 lá Classic; chia 7 | Luật nhà: 7 đổi tay, 0 chuyền tay. Bản web xử lý chuyển tay trước khi xét thắng. |
 
-**“Đã đối chiếu” gắn với ấn bản được chọn.** Điều đó không có nghĩa mọi lần tái bản của sản phẩm đều có cùng bộ bài hoặc wording. Classic không tự bật cộng dồn +2/+4, jump-in hay rút đến khi đánh được. Các cơ chế của No Mercy, Flex và All Wild đi qua adapter riêng.
+**“Đã đối chiếu” gắn với ấn bản được chọn.** Điều đó không có nghĩa mọi lần tái bản của sản phẩm đều có cùng bộ bài hoặc wording. Ván Classic và 7–0 mới dùng luật nhà cộng dồn +2 và Wild +4. Các cơ chế của No Mercy, Flex và All Wild đi qua adapter riêng.
 
 Nguồn chính và quyết định triển khai nằm trong [luật Classic/7–0](docs/engine-classic.md) và [các biến thể đã triển khai](docs/variant-implementation.md). Các tài liệu này liên kết trực tiếp hướng dẫn Mattel, ghi rõ mã ấn bản và những điểm chuyển thể. Nhãn chuyển thể cũng xuất hiện trong giao diện trước khi chơi.
 

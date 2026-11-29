@@ -78,10 +78,59 @@ test('Reverse and Skip return play to the same person in two-player games', () =
 test('Draw2 skips victim in two and four players and does not permit stacking', () => {
   for (const count of [2, 4]) {
     const hands = [[special('red', 'draw2'), number('yellow', 8)], ...Array.from({ length: count - 1 }, (_, i) => [number('green', i + 1), number('blue', i + 1)])];
-    let s = fixture(hands); s = play(s, 0, { uno: true });
+    let s = fixture(hands); delete s.custom.stacking; s = play(s, 0, { uno: true });
     assert.equal(s.players[1].hand.length, 4); assert.equal(s.current, 2 % count); assert.equal(s.pending, null);
     if (count > 2) assert.equal(viewClassic(s, 1).playableIds.length, 0);
   }
+});
+
+test('Classic stacks +2, +2, +4 and +4 across colors and applies all 12 cards to one seat', () => {
+  let s = fixture([
+    [special('red', 'draw2'), special('blue', 'draw2'), number('green', 1)],
+    [special('yellow', 'draw2'), number('green', 2)],
+    [special('wild', 'wild4'), number('red', 3)],
+    [special('wild', 'wild4'), special('green', 'draw2'), number('yellow', 4)],
+  ]);
+  s = play(s);
+  assert.deepEqual(viewClassic(s, 1).playableIds, [s.players[1].hand[0].id]);
+  s = play(s, 0, { uno: true });
+  assert.equal(s.pending?.amount, 4);
+  s = play(s, 0, { color: 'green', uno: true });
+  assert.equal(s.pending?.amount, 8);
+  assert.equal(s.pending?.lastAmount, 4);
+  const response = viewClassic(s, 3);
+  assert.deepEqual(response.playableIds, [s.players[3].hand[0].id]);
+  assert.equal(response.canChallenge, false);
+  assert.ok(response.requirements[s.players[3].hand[0].id].color);
+  const illegal = actClassic(s, { type: 'play', player: 3, cardId: s.players[3].hand[1].id });
+  assert.match(illegal.error ?? '', /từ \+4/);
+  assert.equal(illegal.state, s);
+  assert.ok(actClassic(s, { type: 'draw', player: 3 }).error);
+  s = play(s, 0, { color: 'blue' });
+  assert.deepEqual(s.pending, { kind: 'stack', player: 0, offender: 3, amount: 12, lastAmount: 4 });
+  assert.deepEqual(deserializeGame(serializeGame(s)), s);
+  assert.deepEqual(viewClassic(s, 0).playableIds, []);
+  assert.equal(viewClassic(s, 0).canDraw, false);
+  assert.equal(viewClassic(s, 0).canAccept, true);
+  s = act(s, { type: 'accept', player: 0 });
+  assert.equal(s.stats.drawn[0], 12);
+  assert.equal(s.players[0].hand.length, 14);
+  assert.equal(s.current, 1);
+  assert.equal(s.pending, null);
+  assert.equal(s.activeColor, 'blue');
+});
+
+test('Classic waits for a final penalty chain and a seat can lose its empty hand on wraparound', () => {
+  let s = fixture([[special('red', 'draw2')], [special('wild', 'wild4')]]);
+  s = play(s);
+  assert.equal(s.winner, null);
+  s = play(s, 0, { color: 'blue' });
+  assert.equal(s.pending?.amount, 6);
+  assert.equal(s.winner, null);
+  s = act(s, { type: 'accept', player: 0 });
+  assert.equal(s.players[0].hand.length, 6);
+  assert.equal(s.phase, 'round-over');
+  assert.equal(s.winner, 1);
 });
 
 test('Voluntary draw is allowed; only the newly drawn card may be played', () => {
@@ -104,8 +153,10 @@ test('Playable drawn card can be declined; unplayable draw advances automaticall
 
 test('Wild +4 bluff is legal to submit; successful challenge penalizes offender and preserves victim turn', () => {
   let s = fixture([[special('wild', 'wild4'), number('red', 8), number('blue', 1)], [number('green', 4), number('yellow', 3)], [number('blue', 2)], [number('green', 2)]]);
+  delete s.custom.stacking;
   assert.ok(viewClassic(s, 0).requirements[s.players[0].hand[0].id].bluff);
   s = play(s, 0, { color: 'blue' }); assert.equal(s.phase, 'challenge'); assert.equal(s.current, 1);
+  s = deserializeGame(serializeGame(s));
   const victimView = viewClassic(s, 1);
   assert.equal('guilty' in victimView.pending!, false); assert.equal('reveal' in victimView.pending!, false); assert.equal(victimView.challengeReveal, null);
   assert.ok(actClassic(s, { type: 'challenge', player: 2 }).error);
@@ -118,12 +169,14 @@ test('Wild +4 bluff is legal to submit; successful challenge penalizes offender 
 
 test('Matching number and another Wild do not make Classic +4 illegal; failed challenge draws6', () => {
   let s = fixture([[special('wild', 'wild4'), number('blue', 5), special('wild', 'wild')], [number('green', 4)], [number('yellow', 2)], [number('green', 2)]]);
+  delete s.custom.stacking;
   s = play(s, 0, { color: 'green' }); assert.equal(s.pending!.guilty, false);
   s = act(s, { type: 'challenge', player: 1 }); assert.equal(s.players[1].hand.length, 7); assert.equal(s.current, 2); assert.equal(s.players[0].hand.length, 2);
 });
 
 test('Accepting bluff still draws4 and skips victim, no automatic cheating disclosure', () => {
   let s = fixture([[special('wild', 'wild4'), number('red', 8)], [number('green', 4)]]);
+  delete s.custom.stacking;
   s = play(s, 0, { color: 'yellow', uno: true }); s = act(s, { type: 'accept', player: 1 });
   assert.equal(s.players[1].hand.length, 5); assert.equal(s.current, 0); assert.equal(viewClassic(s, 1).challengeReveal, null);
 });
@@ -142,11 +195,13 @@ test('UNO call with play, self-rescue, catches, invalid events, and next-turn ex
 
 test('Final Draw2 applies penalty before scoring and final Wild+4 waits for response', () => {
   let s = fixture([[special('red', 'draw2')], [number('green', 4)]]); s = play(s);
+  assert.equal(s.phase, 'turn'); assert.equal(s.winner, null);
+  s = act(s, { type: 'accept', player: 1 });
   assert.equal(s.phase, 'round-over'); assert.equal(s.players[1].hand.length, 3); assert.equal(s.winner, 0);
   const expected = s.players[1].hand.reduce((sum, c) => sum + (c.face.kind === 'number' ? c.face.value! : c.face.color === 'wild' ? 50 : 20), 0);
   assert.equal(s.roundScore, expected);
   s = fixture([[special('wild', 'wild4')], [number('green', 4)], [number('blue', 2)]]); s = play(s, 0, { color: 'yellow' });
-  assert.equal(s.phase, 'challenge'); assert.equal(s.winner, null); assert.equal(s.players[0].hand.length, 0);
+  assert.equal(s.pending?.kind, 'stack'); assert.equal(s.winner, null); assert.equal(s.players[0].hand.length, 0);
   s = act(s, { type: 'accept', player: 1 }); assert.equal(s.phase, 'round-over'); assert.equal(s.winner, 0); assert.equal(s.players[1].hand.length, 5);
 });
 
