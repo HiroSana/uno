@@ -41,7 +41,7 @@
 .kitchen-seats { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 8px; padding: 0; margin: 0 0 12px; list-style: none; }
 .kitchen-seats li { display: grid; gap: 5px; padding: 8px 11px; background: var(--fuse-panel); border: 1px solid var(--fuse-line); border-radius: 10px; min-width: 0; }
 .kitchen-seats li.kitchen-active { border-color: #ffc37d; box-shadow: 0 0 15px #ff973630; }
-.kitchen-seats li.kitchen-out { opacity: .48; }
+.kitchen-seats li.kitchen-out { opacity: .48; animation:kitchen-out .8s ease-out both; }
 .kitchen-seat-name, .kitchen-seat-pips { display: flex; align-items: center; gap: 7px; }
 .kitchen-seat-name > span { color: #ffc198; }
 .kitchen-seat-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -67,6 +67,8 @@
 .kitchen-stage::before { content:''; position:absolute; inset:0; z-index:-1; opacity:.14; background: center 72% / cover url('/fuse-cats.jpg'); }
 .kitchen-stage[data-danger=true] { border-color: #fa7959; }
 .kitchen-turn { display:flex; align-items:center; gap:8px; color:#ffdfae; font-size:.9rem; }
+.kitchen-turn-shift { padding:4px 9px; border:1px solid transparent; border-radius:20px; animation:kitchen-turn-arrival .28s ease-out both; }
+.kitchen-turn-shift[data-mine=true] { border-color:#ffc37d8a; background:#5a3024; color:#ffe0aa; }
 .kitchen-piles, .kitchen-radar > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(26px,8vw,80px); align-items: start; }
 .kitchen-pile, .kitchen-reveal { text-align:center; display:grid; justify-items:center; gap:7px; width: clamp(112px,20vw,168px); }
 .kitchen-pile > span, .kitchen-reveal > span { color:#ffe2cf; font-size:.81rem; font-weight:700; }
@@ -80,12 +82,25 @@
 .kitchen-deck::before, .kitchen-deck::after { content:''; position:absolute; inset:0; border-radius:9px; background:#392243; border:1px solid #ad795c; z-index:-1; transform:translate(-4px,3px) rotate(-5deg); }
 .kitchen-deck::after { transform:translate(4px,4px) rotate(4deg); }
 .kitchen-deck:not(:disabled) .kitchen-card-face { box-shadow:0 3px 19px #fd9a665e; }
+.kitchen-deck[data-busy=true] .kitchen-card-back { animation:kitchen-draw-ready .25s ease-out both; }
 .kitchen-reveal-card { position:relative; width:100%; perspective:600px; }
 .kitchen-reveal-card:has(.kitchen-card-back):not(.kitchen-flip) { opacity:.48; }
 .kitchen-flip > .kitchen-card-face { animation:kitchen-flip-in .47s ease-out both; }
 .kitchen-flip::after { content:''; position:absolute; inset:0; background:center / cover url('/fuse-cards/back.jpg'); border-radius:9px; animation:kitchen-flip-away .47s ease-in both; pointer-events:none; }
-.kitchen-bang { position:absolute; z-index:1; top:46%; right:-15%; left:-15%; color:#ffd78b; font-size:clamp(1.9rem,6vw,3.65rem); line-height:1; text-shadow:0 3px 1px #852333,0 0 18px #48171f,0 0 13px #48171f; transform:rotate(-8deg); animation:kitchen-bang 1.6s .26s both; pointer-events:none; }
-.kitchen-bang[data-blocked=true] { color:#b7ffdd; text-shadow:0 2px 1px #1b665d,0 0 13px #1e2860; font-size:clamp(1.55rem,4vw,2.8rem); }
+.kitchen-flip[data-reveal=kitchen-take] { animation:kitchen-draw-cross .24s ease-out both; }
+.kitchen-flip[data-reveal=kitchen-spark] { animation:kitchen-draw-cross .27s ease-out both; }
+.kitchen-flip[data-reveal=kitchen-spark]>.kitchen-card-face,.kitchen-flip[data-reveal=kitchen-spark]::after { animation-duration:.67s; }
+.kitchen-flip[data-reveal=kitchen-tool] { animation:kitchen-play-card .3s ease-out both; }
+.kitchen-flip[data-reveal=kitchen-tool] .kitchen-card-face { animation:none; }
+.kitchen-flip[data-reveal=kitchen-tool]::after { display:none; }
+.kitchen-moment { --moment:#ffd689; --moment-bg:#682c2d; position:absolute; z-index:2; pointer-events:none; display:grid; place-content:center; justify-items:center; gap:5px; inset:15% 0 5%; color:var(--moment); background:radial-gradient(ellipse,var(--moment-bg),transparent 72%); text-align:center; animation:kitchen-moment 1.15s .51s both; }
+.kitchen-moment strong { font-size:clamp(2rem,8vw,5.4rem); line-height:1; text-shadow:0 4px 18px #1b0b21; }
+.kitchen-moment span { font-weight:700; padding:1px 12px; border-radius:20px; background:#22182be3; }
+.kitchen-moment strong,.kitchen-moment span { position:relative; z-index:2; }
+.kitchen-moment[data-effect=guard] { --moment:#acffdf; --moment-bg:#215d5a; }
+.kitchen-moment[data-effect=guard] .cinematic-burst { filter:hue-rotate(124deg); }
+.kitchen-moment[data-effect=out] { --moment:#f4bdff; --moment-bg:#592252; }
+.kitchen-spark-label { animation:kitchen-label .2s .43s both; }
 .kitchen-radar { display:grid; justify-items:center; text-align:center; gap:7px; }
 .kitchen-radar h1 { font-size:1rem; margin:0; }
 .kitchen-radar > div { width: min(420px,100%); gap:11px; }
@@ -95,14 +110,22 @@
 .kitchen-hand h2 small { color:#ffd297; }
 .kitchen-hand-cards { display:flex; gap:8px; padding:4px 5px 8px; overflow:auto; }
 .kitchen-hand-cards button { flex:0 0 clamp(95px,18vw,133px); }
+.kitchen-hand-deal { animation:kitchen-deal .37s var(--deal) ease-out both; }
 .kitchen-hand-cards button:disabled { opacity:.69; cursor:default; }
 .kitchen-table .fuse-result { justify-content:space-between; }
 
 @keyframes kitchen-glow { to { filter:brightness(1.35); } }
 @keyframes kitchen-flip-away { 0% { opacity:1; transform:rotateY(0); } 45% { opacity:1; } 51%,100% { opacity:0; transform:rotateY(89deg); } }
 @keyframes kitchen-flip-in { 0%,46% { opacity:0; transform:rotateY(-89deg); } 51% { opacity:1; } 100% { opacity:1; transform:rotateY(0); } }
-@keyframes kitchen-bang { 0%,100% { opacity:0; } 15%,73% { opacity:1; } }
-.reduced-motion .kitchen-stage *, .reduced-motion .kitchen-seats * { animation:none !important; transition:none !important; }
+@keyframes kitchen-draw-ready { from{transform:translateY(0)} to{transform:translateY(-7px) rotate(-4deg)} }
+@keyframes kitchen-draw-cross { from{transform:translateX(-39%) translateY(5px) rotate(-8deg)} to{transform:translate(0) rotate(0)} }
+@keyframes kitchen-play-card { from{opacity:0;transform:translateY(29px) rotate(9deg) scale(.84)} to{opacity:1;transform:translateY(0) rotate(0) scale(1)} }
+@keyframes kitchen-deal { from{opacity:0;transform:translateY(-14px) rotate(-9deg) scale(.76)} }
+@keyframes kitchen-turn-arrival { from{opacity:.45;transform:translateY(5px) scale(.93)} }
+@keyframes kitchen-moment { 0%,100%{opacity:0;transform:scale(.88)} 15%,72%{opacity:1;transform:scale(1)} }
+@keyframes kitchen-label { from{opacity:0} }
+@keyframes kitchen-out { 0%{opacity:1;filter:brightness(1)} 20%{opacity:.93;filter:brightness(1.6)} 100%{opacity:.48;filter:brightness(1)} }
+.reduced-motion .kitchen-stage *, .reduced-motion .kitchen-seats *, .reduced-motion .kitchen-hand-deal { animation:none !important; transition:none !important; }
 .reduced-motion .kitchen-flip::after { display:none; }
 @media (prefers-reduced-motion: reduce) {
   .kitchen-stage *, .kitchen-seats *, .kitchen-tap-card { animation:none !important; transition:none !important; }

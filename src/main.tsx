@@ -8,5 +8,6 @@ import './ui/room-feedback.css';
 import './ui/game-hub.css';
 import './ui/fuse-cats.css';
 import './ui/fuse-draw.css';
+import './ui/gem-guild.css';
 
 createRoot(document.getElementById('root')!).render(<App/>);

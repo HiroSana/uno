@@ -17,6 +17,8 @@ import { TableCustomization } from './ui/TableCustomization.tsx';
 import { GameHub } from './ui/GameHub.tsx';
 import { FuseHome, FuseTable } from './ui/FuseCats.tsx';
 import { FuseDrawTable } from './ui/FuseDrawTable.tsx';
+import { GemGuild } from './ui/GemGuild.tsx';
+import { GUILD_ID } from './data/gem-guild.ts';
 import { FUSE_CATS, FUSE_TITLE } from './data/fuse-cats.ts';
 import { PRESETS, PRESET_TIPS, getPreset } from './data/presets.ts';
 import { catalog } from './data/catalog.ts';
@@ -38,8 +40,9 @@ function Brand({small=false,onClick,href}:{small?:boolean;onClick?:()=>void;href
     <button className={className} onClick={onClick} aria-label={label}>{mark}</button>;
 }
 
-function initialScreen(): 'platform'|'home'|'fuse-home' {
+function initialScreen(): 'platform'|'home'|'fuse-home'|'guild' {
   const params=new URLSearchParams(window.location.search);
+  if(params.get('game')===GUILD_ID)return 'guild';
   if(params.get('game')===FUSE_CATS)return 'fuse-home';
   return params.get('game')==='uno'||params.has('room')?'home':'platform';
 }
@@ -72,14 +75,17 @@ export default function App(){
   const session=useRef<LocalSession|null>(null);
   const remote=useRef<RoomClient|null>(null);
   const latestRoom=useRef<RoomSnapshot|null>(null);
+  const lastCatInput=useRef<{action:string;time:number}|null>(null);
   const [room,setRoom]=useState<RoomSnapshot|null>(null);
   const [onlineBusy,setOnlineBusy]=useState(false);
   const [pendingAction,setPendingAction]=useState<{type:GameAction['type'];play?:CardPreview}|null>(null);
   const [onlineConnected,setOnlineConnected]=useState(true);
-  const [screen,setScreen]=useState<'platform'|'home'|'fuse-home'|'game'|'catalog'|'room'>(initialScreen);
+  const [screen,setScreen]=useState<'platform'|'home'|'fuse-home'|'game'|'catalog'|'room'|'guild'>(initialScreen);
   const [modal,setModal]=useState<ModalName>(null);
   const [view,setView]=useState<PlayerView|null>(null);
   const [preferences,setPreferences]=useState<Preferences>(readPreferences);
+  const [systemReduced,setSystemReduced]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const motion=!preferences.reducedMotion&&!systemReduced;
   const cardTiming=getCardTiming(preferences.cardSpeed);
   const [history,setHistory]=useState(readHistory);
   const [saved,setSaved]=useState(readSave);
@@ -110,7 +116,13 @@ export default function App(){
   const completed=!!view&&(view.phase==='round-over'||view.phase==='stalled');
   const reveal=!!view?.challengeReveal&&!revealDismissed;
 
-  useEffect(()=>{if(new URLSearchParams(location.search).get('room'))setModal('online');},[]);
+  useEffect(()=>{if(initialScreen()!=='guild'&&new URLSearchParams(location.search).get('room'))setModal('online');},[]);
+  useEffect(()=>{
+    const query=matchMedia('(prefers-reduced-motion: reduce)');
+    const change=(event:MediaQueryListEvent)=>setSystemReduced(event.matches);
+    query.addEventListener('change',change);
+    return()=>query.removeEventListener('change',change);
+  },[]);
   useEffect(()=>{
     const client=remote.current;
     if(!client||!room||!['room','game'].includes(screen))return;
@@ -247,6 +259,12 @@ export default function App(){
     try{remote.current=null;latestRoom.current=null;setRoom(null);setOnlineBusy(false);setPendingAction(null);session.current=new LocalSession(s.config,s);setConfig(s.config);refresh();setScreen('game');setModal(null);setRevealDismissed(false);window.scrollTo(0,0);}catch(e){setToast(e instanceof Error?e.message:'Không thể khôi phục.');}
   }
   function act(action:GameAction,source?:HTMLElement){
+    if(view?.mode===FUSE_CATS){
+      const key=action.type==='play'?`play:${action.cardId}`:action.type;
+      const time=performance.now();
+      if(lastCatInput.current?.action===key&&time-lastCatInput.current.time<180)return;
+      lastCatInput.current={action:key,time};
+    }
     if(isOnline){void remoteAction(action,source);return;}
     if(!session.current)return;
     const error=session.current.act(action);
@@ -300,12 +318,12 @@ export default function App(){
 
   return <div className={className} data-theme={preferences.theme} data-effects={preferences.effects} style={{'--card-flight-duration':`${cardTiming.duration}ms`,'--card-impact-delay':`${cardTiming.impact}ms`} as CSSProperties} onClickCapture={()=>unlockSound(preferences.sound)}>
     {!preferences.reducedMotion&&preferences.effects==='fire'&&<ActionSparks/>}
-    {screen==='platform'?<GameHub brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')}/>:screen==='fuse-home'?<FuseHome
+    {screen==='platform'?<GameHub brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')}/>:screen==='guild'?<GemGuild brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} motion={motion}/>:screen==='fuse-home'?<FuseHome
       brand={<Brand href={location.pathname}/>} onSettings={()=>setModal('settings')} onOnline={()=>setModal('online')}
       onSolo={seats=>start({mode:FUSE_CATS,seats,difficulty:'normal',goal:0,seed:''})}
       onResume={savedFuse?()=>resume(FUSE_CATS):undefined}/>:screen==='game'&&view?.mode===FUSE_CATS?<CatTable
       key={room?`${room.code}:${room.round}`:config.seed} view={view} room={room} connected={onlineConnected}
-      busy={onlineBusy} animated={!preferences.reducedMotion&&preferences.effects==='fire'} onAction={act}
+      busy={onlineBusy} animated={motion&&preferences.effects==='fire'} onAction={act}
       onHome={goHome} onSettings={()=>setModal('settings')} onAgain={()=>{
         if(room){if(room.me.isHost)void mutateRoom('rematch');else setScreen('room');}
         else start({...config,seed:''});

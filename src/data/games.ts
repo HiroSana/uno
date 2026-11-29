@@ -1,4 +1,5 @@
 import { FUSE_CATS, FUSE_TITLE } from './fuse-cats.ts';
+import { GUILD_ID, GUILD_TITLE } from './gem-guild.ts';
 
 export interface LibraryGame {
   id: string;
@@ -27,6 +28,15 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     audience: '2–4 người online hoặc chơi với bot',
     searchTerms: ['mèo', 'lá cháy', 'bốc bài', 'sinh tồn'],
     cover: '/fuse-cats.jpg',
+  },
+  {
+    id: GUILD_ID,
+    title: GUILD_TITLE,
+    type: 'Game chiến thuật',
+    description: 'Khai thác đá, giữ chỗ và chế tác trang sức để phát triển thương hội.',
+    audience: '2–4 người trên cùng thiết bị',
+    searchTerms: ['đá quý', 'thu thập', 'xây dựng bộ bài'],
+    cover: '/guild/cover.jpg',
   },
 ];
 
