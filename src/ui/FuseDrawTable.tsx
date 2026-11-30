@@ -79,10 +79,10 @@ function Reveal({view}:{view:PlayerView}) {
   const label=explosion?`${actor} mất 1 mạng`:blocked?`${actor} đã đỡ nhiệt`:event?.kind==='kitchen-take'?(info?`Bạn bốc được ${info.name}`:`${actor} bốc dụng cụ`):event?.kind==='kitchen-tool'?`${actor} dùng ${info?.name}`:info?`${actor} lật ${info.name}`:'Chưa có lá nào lật';
   return <div className="kitchen-reveal" aria-live="polite">
     <span>{event?.kind==='kitchen-tool'?'Lá vừa dùng':'Lá vừa lật'}</span>
-    <div key={event?.id??0} className={`kitchen-reveal-card${event?' kitchen-flip':''}${explosion?' kitchen-explodes':''}`} data-reveal={event?.kind}>
+    <div key={`card-${event?.id??0}`} className={`kitchen-reveal-card${event?' kitchen-flip':''}${explosion?' kitchen-explodes':''}`} data-reveal={event?.kind}>
       <IllustratedCard kind={info?.kind}/>
     </div>
-    <small key={event?.id??0} className={event?.kind==='kitchen-spark'?'kitchen-spark-label':undefined}>{label}</small>
+    <small key={`label-${event?.id??0}`} className={event?.kind==='kitchen-spark'?'kitchen-spark-label':undefined}>{label}</small>
   </div>;
 }
 
@@ -109,35 +109,37 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
       <div className="kitchen-seat-pips"><span className="fuse-hearts" role="img" aria-label={`${kitchen.lives[seat]} mạng`}>{Array.from({length:FUSE_LIVES},(_,i)=><span key={i} aria-hidden="true">{i<kitchen.lives[seat]?'♥':'♡'}</span>)}</span><HeatPips amount={kitchen.heat[seat]}/></div>
     </li>)}</ul>
 
-    <section className="kitchen-stage" aria-label="Bàn bốc bài" data-danger={mine&&kitchen.heat[view.me]===HEAT_LIMIT-1}>
-      <div className="kitchen-turn" role="status"><strong key={`${view.current}:${live}`} className="kitchen-turn-shift" data-mine={mine}>{live?(mine?'Đến lượt bạn':`${view.players[view.current].name} đang đi`):'Ván đã kết thúc'}</strong>{live&&room?.turnDeadline!==undefined&&<TurnClock deadline={room.turnDeadline} serverTime={room.serverTime}/>}</div>
-      {choices?<div className="kitchen-radar">
-        <h1>Radar · Chọn một lá</h1>
-        <div>{choices.map((face,index)=>{
-          const info=cardInfo(face.kind);
-          return <button key={index} className="kitchen-tap-card" disabled={!enabled} aria-label={`Bốc ${info?.name??'lá'} ${index===0?'trên cùng':'thứ hai'}`} onClick={()=>onAction({type:index===0?'draw':'second-draw',player:view.me})}><IllustratedCard kind={info?.kind}/><span>{index===0?'Trên cùng':'Thứ hai'}</span></button>;
-        })}</div>
-        <small>Chỉ bạn thấy hai lá này.</small>
-      </div>:<div className="kitchen-piles">
-        <div className="kitchen-pile">
-          <span>Chồng úp · {view.deckCount}</span>
-          <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
-          <small>{busy?'Đang lật…':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
-        </div>
-        <Reveal view={view}/>
-      </div>}
-      {live&&kitchen.guard&&<span className="kitchen-shield"><Icon name="shield" size={16}/> Găng bếp đã bật</span>}
-      <CatMoment view={view} animated={animated}/>
-    </section>
+    <div className="kitchen-board">
+      <section className="kitchen-stage" aria-label="Bàn bốc bài" data-danger={mine&&kitchen.heat[view.me]===HEAT_LIMIT-1}>
+        <div className="kitchen-turn" role="status"><strong key={`${view.current}:${live}`} className="kitchen-turn-shift" data-mine={mine}>{live?(mine?'Đến lượt bạn':`${view.players[view.current].name} đang đi`):'Ván đã kết thúc'}</strong>{live&&room?.turnDeadline!==undefined&&<TurnClock deadline={room.turnDeadline} serverTime={room.serverTime}/>}</div>
+        {choices?<div className="kitchen-radar">
+          <h1>Radar · Chọn một lá</h1>
+          <div>{choices.map((face,index)=>{
+            const info=cardInfo(face.kind);
+            return <button key={index} className="kitchen-tap-card" disabled={!enabled} aria-label={`Bốc ${info?.name??'lá'} ${index===0?'trên cùng':'thứ hai'}`} onClick={()=>onAction({type:index===0?'draw':'second-draw',player:view.me})}><IllustratedCard kind={info?.kind}/><span>{index===0?'Trên cùng':'Thứ hai'}</span></button>;
+          })}</div>
+          <small>Chỉ bạn thấy hai lá này.</small>
+        </div>:<div className="kitchen-piles">
+          <div className="kitchen-pile">
+            <span>Chồng úp · {view.deckCount}</span>
+            <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
+            <small>{busy?'Đang lật…':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
+          </div>
+          <Reveal view={view}/>
+        </div>}
+        {live&&kitchen.guard&&<span className="kitchen-shield"><Icon name="shield" size={16}/> Găng bếp đã bật</span>}
+        <CatMoment view={view} animated={animated}/>
+      </section>
 
+      <section className="kitchen-hand" aria-labelledby="kitchen-hand-title">
+        <header><h2 id="kitchen-hand-title">Tay bài <small>{view.hand.length}</small></h2><span>{mine?(kitchen.usedTool?'Đã dùng dụng cụ':'Dùng tối đa 1 dụng cụ'):view.players[view.me].eliminated?'Đang theo dõi':''}</span></header>
+        <div className="kitchen-hand-cards">{view.hand.map((card,index)=>{
+          const info=cardInfo(card.face.kind)!;
+          return <button key={card.id} className="kitchen-tap-card kitchen-hand-deal" style={{'--deal':`${Math.min(index,5)*37}ms`} as CSSProperties} disabled={!enabled||!view.playableIds.includes(card.id)} title={info.text} aria-label={`${info.name}. ${info.text}`} onClick={()=>onAction({type:'play',player:view.me,cardId:card.id})}><IllustratedCard kind={info.kind}/></button>;
+        })}{!view.hand.length&&<p>Tay bài trống.</p>}</div>
+      </section>
+    </div>
     {!live&&winner&&<section className="fuse-result"><h2>{view.winner===view.me?'Bạn trụ lại cuối cùng!':`${winner.name} thắng ván!`}</h2><button className="button primary" disabled={busy||!!room&&!connected} onClick={onAgain}><Icon name="refresh" size={18}/> {room&&!room.me.isHost?'Về phòng chờ':'Chơi lại'}</button></section>}
-    <section className="kitchen-hand" aria-labelledby="kitchen-hand-title">
-      <header><h2 id="kitchen-hand-title">Tay bài <small>{view.hand.length}</small></h2><span>{mine?(kitchen.usedTool?'Đã dùng dụng cụ':'Dùng tối đa 1 dụng cụ'):view.players[view.me].eliminated?'Đang theo dõi':''}</span></header>
-      <div className="kitchen-hand-cards">{view.hand.map((card,index)=>{
-        const info=cardInfo(card.face.kind)!;
-        return <button key={card.id} className="kitchen-tap-card kitchen-hand-deal" style={{'--deal':`${Math.min(index,5)*37}ms`} as CSSProperties} disabled={!enabled||!view.playableIds.includes(card.id)} title={info.text} aria-label={`${info.name}. ${info.text}`} onClick={()=>onAction({type:'play',player:view.me,cardId:card.id})}><IllustratedCard kind={info.kind}/></button>;
-      })}{!view.hand.length&&<p>Tay bài trống.</p>}</div>
-    </section>
     <div className="fuse-table-foot"><IllustratedRules/><details className="fuse-rules"><summary>Nhật ký ván</summary><ol>{view.logs.slice(-10).reverse().map(log=><li key={log.id}>{log.text}</li>)}</ol></details></div>
   </main>;
 }

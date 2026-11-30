@@ -52,7 +52,9 @@
 .kitchen-hot { background: linear-gradient(28deg,#ff7749,#fbc172) !important; box-shadow: 0 0 10px #ef71335e; }
 .kitchen-heat[data-hot=true] .kitchen-hot { animation: kitchen-glow 1s ease-in-out infinite alternate; }
 
+.kitchen-board { display:grid; gap:12px; margin-bottom:12px; }
 .kitchen-stage {
+  --table-card-width:clamp(112px,14vw,156px);
   position: relative;
   isolation: isolate;
   display: grid;
@@ -70,10 +72,10 @@
 .kitchen-turn-shift { padding:4px 9px; border:1px solid transparent; border-radius:20px; animation:kitchen-turn-arrival .28s ease-out both; }
 .kitchen-turn-shift[data-mine=true] { border-color:#ffc37d8a; background:#5a3024; color:#ffe0aa; }
 .kitchen-piles, .kitchen-radar > div { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(26px,8vw,80px); align-items: start; }
-.kitchen-pile, .kitchen-reveal { text-align:center; display:grid; justify-items:center; gap:7px; width: clamp(112px,20vw,168px); }
-.kitchen-pile > span, .kitchen-reveal > span { color:#ffe2cf; font-size:.81rem; font-weight:700; }
+.kitchen-pile, .kitchen-reveal { text-align:center; display:grid; justify-items:center; gap:7px; width:var(--table-card-width); }
+.kitchen-pile > span, .kitchen-reveal > span { color:#ffe2cf; font-size:.81rem; font-weight:700; white-space:nowrap; }
 .kitchen-pile > small, .kitchen-reveal > small, .kitchen-radar > small { color:#f8d9de; font-size:.76rem; }
-.kitchen-pile small { min-height: 2em; }
+.kitchen-pile > small, .kitchen-reveal > small { min-height:2.2em; overflow-wrap:anywhere; }
 .kitchen-tap-card { display:block; width:100%; padding:0; border:0; border-radius:9px; }
 .kitchen-tap-card:not(:disabled) { transition:transform .15s ease, filter .15s; }
 .kitchen-tap-card:not(:disabled):hover { transform:translateY(-3px); filter:brightness(1.1); }
@@ -103,16 +105,18 @@
 .kitchen-spark-label { animation:kitchen-label .2s .43s both; }
 .kitchen-radar { display:grid; justify-items:center; text-align:center; gap:7px; }
 .kitchen-radar h1 { font-size:1rem; margin:0; }
-.kitchen-radar > div { width: min(420px,100%); gap:11px; }
+.kitchen-radar > div { width:calc(2 * var(--table-card-width) + 11px); gap:11px; }
 .kitchen-radar button > span:last-child { color:#ffe3b9; font-size:.74rem; }
 .kitchen-shield { display:flex; align-items:center; gap:5px; color:#acebd1; font-size:.77rem; }
-.kitchen-hand { margin:16px 0; }
-.kitchen-hand h2 small { color:#ffd297; }
-.kitchen-hand-cards { display:flex; gap:8px; padding:4px 5px 8px; overflow:auto; }
+.kitchen-hand { min-width:0; padding:11px 12px 5px; border:1px solid var(--fuse-line); border-radius:14px; background:var(--fuse-panel); }
+.kitchen-hand header { flex-wrap:wrap; row-gap:3px; }
+.kitchen-hand h2 { display:flex; align-items:center; gap:8px; }
+.kitchen-hand h2 small { padding:2px 7px; border-radius:20px; background:#ffbe7830; color:#ffd297; font-size:.75rem; }
+.kitchen-hand-cards { display:flex; gap:8px; padding:4px 5px 8px; overflow-x:auto; scrollbar-width:thin; scrollbar-color:#816078 #2b2037; }
 .kitchen-hand-cards button { flex:0 0 clamp(95px,18vw,133px); }
 .kitchen-hand-deal { animation:kitchen-deal .37s var(--deal) ease-out both; }
 .kitchen-hand-cards button:disabled { opacity:.69; cursor:default; }
-.kitchen-table .fuse-result { justify-content:space-between; }
+.kitchen-table .fuse-result { justify-content:space-between; margin-bottom:12px; }
 
 @keyframes kitchen-glow { to { filter:brightness(1.35); } }
 @keyframes kitchen-flip-away { 0% { opacity:1; transform:rotateY(0); } 45% { opacity:1; } 51%,100% { opacity:0; transform:rotateY(89deg); } }
@@ -131,14 +135,17 @@
   .kitchen-stage *, .kitchen-seats *, .kitchen-tap-card { animation:none !important; transition:none !important; }
   .kitchen-flip::after { display:none; }
 }
+@media (min-width:800px) {
+  .kitchen-board { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); align-items:start; }
+  .kitchen-hand-cards button { flex:1 0 96px; max-width:124px; }
+}
 @media (max-width:640px) {
   .kitchen-guide { margin-top:23px; }
   .kitchen-seats { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .kitchen-seat-name { gap:5px; font-size:.82rem; }
   .kitchen-seat-name small { font-size:.66rem; }
   .kitchen-seats li { padding:7px 8px; }
-  .kitchen-stage { padding:10px 8px 13px; border-radius:14px; }
+  .kitchen-stage { --table-card-width:clamp(86px,25vw,112px); padding:10px 8px 13px; border-radius:14px; }
   .kitchen-piles { gap:19px; }
   .kitchen-hand header { justify-content:space-between; gap:5px; }
-  .kitchen-radar > div { width: min(240px,100%); }
 }
