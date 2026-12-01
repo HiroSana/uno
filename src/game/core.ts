@@ -1,5 +1,5 @@
 import type { Card, CardFace, Color, GameLog, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
-import { DRAW_CARDS, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, LEGACY_DRAW_TOOLS, SPARKS, normalizeStoredHeat } from '../data/fuse-cats.ts';
+import { DRAW_CARDS, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, LEGACY_DRAW_TOOLS, ORIGINAL_DRAW_CARDS, ORIGINAL_DRAW_COPIES, SPARKS, TARGETED_TOOLS, normalizeStoredHeat } from '../data/fuse-cats.ts';
 import type { KitchenStatus } from './types.ts';
 
 export const CLASSIC_COLORS: Color[] = ['red', 'yellow', 'green', 'blue'];
@@ -191,14 +191,18 @@ export function deserializeGame(text: string): GameState {
       (kitchen.coats !== undefined && (!Array.isArray(kitchen.coats) || kitchen.coats.length !== s.players.length || kitchen.coats.some((coat, seat) => typeof coat !== 'boolean' || (coat && s.players[seat].eliminated)))) ||
       s.players.some(player => player.hand.some(card => !DRAW_HAND_CARDS.some(tool => tool.kind === card.face.kind))))) throw new Error('Dữ liệu bếp mèo không hợp lệ.');
     if (kitchen) kitchen.heat = kitchen.heat.map(normalizeStoredHeat);
-    if (kitchen?.rules === 2) {
+    if (kitchen?.rules === 2 || kitchen?.rules === 3) {
       if (!Array.isArray(kitchen.skipping) || kitchen.skipping.length !== s.players.length || kitchen.skipping.some(value => typeof value !== 'boolean')) throw new Error('Dữ liệu mất lượt bị lỗi.');
       const effect = kitchen.effect;
       if (effect !== undefined && (!effect || s.phase !== 'turn' || !kitchen.usedTool || kitchen.guard || kitchen.radar || effect.actor !== s.current || s.players[effect.actor].eliminated ||
         !DRAW_TOOLS.some(tool => tool.kind === effect.kind) || s.discard.at(-1)?.face.kind !== effect.kind || !integer(effect.openedAt) || effect.openedAt > s.revision ||
-        (effect.kind === 'skip-opponent' ? !seat(effect.target) || effect.target === effect.actor : effect.target !== undefined) || (effect.kind === 'radar' && s.deck.length < 2) ||
+        (TARGETED_TOOLS.includes(effect.kind) ? !seat(effect.target) || effect.target === effect.actor : effect.target !== undefined) || (effect.kind === 'radar' && s.deck.length < 2) ||
         !Array.isArray(effect.passed) || new Set(effect.passed).size !== effect.passed.length || effect.passed.some(player => !seat(player) || player === effect.actor))) throw new Error('Lá chờ phản ứng không hợp lệ.');
     } else if (kitchen && (kitchen.rules !== undefined || kitchen.skipping !== undefined || kitchen.effect !== undefined)) throw new Error('Phiên bản bếp mèo không hợp lệ.');
+    if (kitchen?.rules === 3) {
+      if (!Array.isArray(kitchen.pantryLocks) || kitchen.pantryLocks.length !== s.players.length || kitchen.pantryLocks.some((locked, index) => typeof locked !== 'boolean' || (locked && s.players[index].eliminated))) throw new Error('Dữ liệu khóa tủ bếp không hợp lệ.');
+      if (kitchen.drawBottom !== undefined && (kitchen.drawBottom !== true || !kitchen.usedTool || kitchen.guard || kitchen.radar || kitchen.effect || !s.deck.length || s.phase !== 'turn')) throw new Error('Dữ liệu bốc từ đáy không hợp lệ.');
+    } else if (kitchen && (kitchen.pantryLocks !== undefined || kitchen.drawBottom !== undefined)) throw new Error('Trạng thái dụng cụ không thuộc bộ bài này.');
   } else if (s.fuse !== undefined || s.kitchen !== undefined) throw new Error('Dữ liệu bếp không thuộc chế độ này.');
   if (s.mode !== 'flip' && s.side !== 'light') throw new Error('Mặt bài không hợp lệ.');
   if (!(s.mode === 'flip' && s.side === 'dark' ? DARK_COLORS : CLASSIC_COLORS).includes(s.activeColor)) throw new Error('Màu hiện tại không hợp lệ.');
@@ -268,8 +272,10 @@ function validateDeckDistribution(mode: GameMode, cards: Card[], kitchen?: Kitch
     });
     for (const kind of ['flex-target2', 'flex-wild4', 'flex-all2', 'wild-flip']) add(expected, { color: 'wild', kind }, 4);
   } else if (mode === FUSE_CATS) {
-    if (kitchen?.rules === 2) {
+    if (kitchen?.rules === 3) {
       for (const { kind, color } of DRAW_CARDS) add(expected, { kind, color }, DRAW_COPIES[kind]);
+    } else if (kitchen?.rules === 2) {
+      for (const { kind, color } of ORIGINAL_DRAW_CARDS) add(expected, { kind, color }, ORIGINAL_DRAW_COPIES[kind]);
     } else if (kitchen) {
       for (const { kind, color } of LEGACY_DRAW_TOOLS) add(expected, { kind, color }, 8);
       for (const { kind, color } of SPARKS) add(expected, { kind, color }, 7);

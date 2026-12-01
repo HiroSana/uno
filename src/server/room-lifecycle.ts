@@ -102,6 +102,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
       game.kitchen.heat[seat]=0;
       if(game.kitchen.skipping)game.kitchen.skipping[seat]=false;
       if(game.kitchen.coats)game.kitchen.coats[seat]=false;
+      if(game.kitchen.pantryLocks)game.kitchen.pantryLocks[seat]=false;
     }
     player.unoDeclared=false;
     if(game.privateReveal?.viewer===seat)game.privateReveal=null;
@@ -131,7 +132,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
   }
   const alive=livingSeats(game);
   if(alive.length===1&&game.phase!=='round-over'){
-    if(game.kitchen)delete game.kitchen.effect;
+    if(game.kitchen){delete game.kitchen.effect;delete game.kitchen.drawBottom;}
     finishRound(game,alive[0],()=>0);
     game.logs.at(-1)!.text=`${game.players[alive[0]].name} thắng vì là người cuối cùng còn trên bàn.`;
   }

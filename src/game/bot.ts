@@ -1,6 +1,7 @@
 import type { Card, Color, Difficulty, GameAction, PlayerView } from './types.ts';
 import { hashSeed } from './core.ts';
 import { CANCEL_CARD, FIRE_COAT, HEAT_LIMIT, SPARKS } from '../data/fuse-cats.ts';
+import type { DrawToolKind } from '../data/fuse-cats.ts';
 
 /** Deterministic strategy noise from information this seat may know. Never accepts GameState. */
 function noise(view: PlayerView, salt: string): number {
@@ -93,12 +94,12 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
   if (view.kitchen) {
-    const { heat, lives, choices, effect, canRespond, comboTargets, skipTargets, skipping, coats } = view.kitchen;
+    const { heat, lives, choices, effect, canRespond, comboTargets, toolTargets, skipping, coats } = view.kitchen;
     const tools = view.hand.filter(card => view.playableIds.includes(card.id));
     if (effect) {
       if (!canRespond) return null;
       const counter = tools.find(card => card.face.kind === CANCEL_CARD.kind);
-      const threatening = effect.target === player || effect.kind === 'radar' || effect.kind === 'skip-self' ||
+      const threatening = effect.target === player || effect.kind === 'radar' || effect.kind === 'skip-self' || effect.kind === 'first-aid' ||
         (effect.kind === FIRE_COAT.kind && lives[effect.actor] === 1);
       return counter && threatening ? { type: 'play', player, cardId: counter.id } : { type: 'allow-tool', player };
     }
@@ -112,14 +113,20 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
       return { type: 'blank-combo', player, target };
     }
     const next = nextSeat(view);
-    const useful = [FIRE_COAT.kind, ...(!coats?.[player] && heat[player] === HEAT_LIMIT - 1 ? ['skip-self'] : []), 'radar',
-      ...(heat[player] > 0 ? ['cooler'] : []), 'mitt'];
+    const useful: DrawToolKind[] = ['first-aid', FIRE_COAT.kind];
+    if (!coats?.[player] && heat[player] === HEAT_LIMIT - 1) useful.push('skip-self');
+    useful.push('radar');
+    if (heat[player] > 0) useful.push('cooler');
+    useful.push('mitt','salvage-box','supply-drawer');
+    if (!skipping?.[next]) useful.push('skip-opponent');
+    useful.push('pantry-lock','swap-supplies','hood-fan','bottom-tongs');
     for (const kind of useful) {
       const tool = tools.find(card => card.face.kind === kind);
-      if (tool) return { type: 'play', player, cardId: tool.id };
+      if (!tool) continue;
+      const targets = toolTargets?.[kind];
+      const target = targets?.includes(next) ? next : targets?.[0];
+      return { type: 'play', player, cardId: tool.id, ...(target === undefined ? {} : { target }) };
     }
-    const skip = tools.find(card => card.face.kind === 'skip-opponent');
-    if (skip && skipTargets?.includes(next) && !skipping?.[next]) return { type: 'play', player, cardId: skip.id, target: next };
     return { type: 'draw', player };
   }
   if (view.fuse) {

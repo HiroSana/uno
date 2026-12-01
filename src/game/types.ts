@@ -27,9 +27,11 @@ export interface FuseStatus { length: number; lives: number[]; usedTool: boolean
 export interface KitchenEffect { kind: DrawToolKind; actor: number; target?: number; openedAt: number; }
 export interface KitchenStatus {
   heat: number[]; lives: number[]; usedTool: boolean; guard: boolean; radar: boolean;
-  rules?: 2;
+  rules?: 2 | 3;
   skipping?: boolean[];
   coats?: boolean[];
+  pantryLocks?: boolean[];
+  drawBottom?: true;
   effect?: KitchenEffect & { passed: number[] };
 }
 export interface PublicKitchenStatus {
@@ -37,10 +39,12 @@ export interface PublicKitchenStatus {
   choices?: CardFace[];
   skipping?: boolean[];
   coats?: boolean[];
+  pantryLocks?: boolean[];
+  drawBottom?: true;
   effect?: KitchenEffect;
   canRespond?: boolean;
   comboTargets?: number[];
-  skipTargets?: number[];
+  toolTargets?: Partial<Record<DrawToolKind, number[]>>;
 }
 export interface GameState {
   version: 1; mode: GameMode; seed: string; rng: number; revision: number;

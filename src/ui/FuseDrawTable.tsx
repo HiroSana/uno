@@ -1,7 +1,7 @@
 import { preload } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_CARDS, DRAW_RULES, FIRE_COAT, FUSE_LIVES, FUSE_TITLE, HEAT_LIMIT, REACTION_MS } from '../data/fuse-cats.ts';
+import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_CARDS, DRAW_RULES, DRAW_TOOLS, FIRE_COAT, FUSE_LIVES, FUSE_TITLE, HEAT_LIMIT, REACTION_MS } from '../data/fuse-cats.ts';
 import type { GameAction, GameLog, PlayerView } from '../game/types.ts';
 import type { RoomSnapshot } from '../server/types.ts';
 import { CinematicBurst } from './CinematicBurst.tsx';
@@ -75,7 +75,7 @@ function CatMoment({view,animated}:{view:PlayerView;animated:boolean}) {
 }
 
 function Reveal({view}:{view:PlayerView}) {
-  const event=view.logs.slice().reverse().find(log=>['kitchen-take','kitchen-spark','kitchen-tool','kitchen-cancel'].includes(log.kind));
+  const event=view.logs.slice().reverse().find(log=>['kitchen-take','kitchen-spark','kitchen-tool','kitchen-cancel','kitchen-vent','kitchen-salvage'].includes(log.kind));
   const info=cardInfo(event?.card?.kind);
   const explosion=event?.kind==='kitchen-spark'&&view.logs.some(log=>log.id>event.id&&log.kind==='fuse-blast');
   const blocked=event?.kind==='kitchen-spark'&&!explosion&&view.logs.some(log=>log.id>event.id&&log.kind==='fuse-block');
@@ -87,8 +87,9 @@ function Reveal({view}:{view:PlayerView}) {
   else if(event?.kind==='kitchen-take')label=info?`Bạn bốc được ${info.name}`:`${actor} bốc một lá`;
   else if(event?.kind==='kitchen-tool')label=`${actor} đánh ${info?.name}`;
   else if(event?.kind==='kitchen-spark')label=info?`${actor} lật ${info.name}`:'Chồng úp đã hết · +2 Nhiệt';
+  else if(event?.kind==='kitchen-vent'||event?.kind==='kitchen-salvage')label=event.text;
   return <div className="kitchen-reveal" aria-live="polite">
-    <span>{event?.kind==='kitchen-tool'||event?.kind==='kitchen-cancel'?'Lá vừa đánh':'Lá vừa lật'}</span>
+    <span>{event?.kind==='kitchen-tool'||event?.kind==='kitchen-cancel'?'Lá vừa đánh':event?.kind==='kitchen-vent'?'Lá vừa bỏ':event?.kind==='kitchen-salvage'?'Lá vừa lấy lại':'Lá vừa lật'}</span>
     <div key={`card-${event?.id??0}`} className={`kitchen-reveal-card${event?' kitchen-flip':''}${explosion?' kitchen-explodes':''}`} data-reveal={event?.kind}>
       <IllustratedCard kind={info?.kind}/>
     </div>
@@ -112,7 +113,9 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
   const blanks=view.hand.filter(card=>card.face.kind===BLANK_CARD.kind).length;
   const [selection,setSelection]=useState<{revision:number;cardId?:string;target?:number}|null>(null);
   const picking=selection?.revision===view.revision&&view.canDraw?selection:null;
-  const validTargets=picking?.cardId?kitchen.skipTargets:kitchen.comboTargets;
+  const pickedKind=picking?.cardId?view.hand.find(card=>card.id===picking.cardId)?.face.kind:undefined;
+  const pickedTool=pickedKind?DRAW_TOOLS.find(tool=>tool.kind===pickedKind):undefined;
+  const validTargets=pickedTool?kitchen.toolTargets?.[pickedTool.kind]:kitchen.comboTargets;
   const notice=view.logs.at(-1);
   const winner=view.winner!==null?view.players[view.winner]:null;
   return <main className="fuse-shell kitchen-table">
@@ -127,6 +130,7 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
       <div className="kitchen-seat-pips"><span className="fuse-hearts" role="img" aria-label={`${kitchen.lives[seat]} mạng`}>{Array.from({length:FUSE_LIVES},(_,i)=><span key={i} aria-hidden="true">{i<kitchen.lives[seat]?'♥':'♡'}</span>)}</span><HeatPips amount={kitchen.heat[seat]}/></div>
       {kitchen.skipping?.[seat]&&<small className="kitchen-skip-seat"><Icon name="clock" size={13}/> Mất lượt kế tiếp</small>}
       {kitchen.coats?.[seat]&&<small className="kitchen-coat-seat"><Icon name="shield" size={13}/> Áo chống lửa</small>}
+      {kitchen.pantryLocks?.[seat]&&<small className="kitchen-lock-seat"><Icon name="close" size={13}/> Tủ bếp bị khóa</small>}
     </li>)}</ul>
 
     <div className="kitchen-board">
@@ -142,8 +146,8 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
         </div>:<div className="kitchen-piles">
           <div className="kitchen-pile">
             <span>Chồng úp · {view.deckCount}</span>
-            <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
-            <small>{busy?'Đang lật…':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
+            <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={kitchen.drawBottom?'Bốc từ đáy':view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
+            <small>{busy?'Đang lật…':kitchen.drawBottom?'Bốc từ đáy':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
           </div>
           <Reveal view={view}/>
         </div>}
@@ -154,16 +158,16 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
             <button className="button outline" disabled={!ready} onClick={()=>onAction({type:'allow-tool',player:view.me})}>Cho hiệu ứng chạy</button>
           </div>}
         </div>}
-        {notice&&['kitchen-combo','kitchen-skipped','kitchen-shuffle','kitchen-skip-marked'].includes(notice.kind)&&<p className="kitchen-action-note" role="status">{notice.text}</p>}
+        {notice&&['kitchen-combo','kitchen-skipped','kitchen-shuffle','kitchen-skip-marked','kitchen-heal','kitchen-lock','kitchen-swap-supplies'].includes(notice.kind)&&<p className="kitchen-action-note" role="status">{notice.text}</p>}
         {live&&kitchen.guard&&<span className="kitchen-shield"><Icon name="shield" size={16}/> Găng bếp đã bật</span>}
         <CatMoment view={view} animated={animated}/>
       </section>
 
       <section className="kitchen-hand" aria-labelledby="kitchen-hand-title">
-        <header><h2 id="kitchen-hand-title">Tay bài <small>{view.hand.length}</small></h2><span>{mine?(kitchen.usedTool?'Đã dùng dụng cụ':'Dùng tối đa 1 dụng cụ'):view.players[view.me].eliminated?'Đang theo dõi':''}</span></header>
+        <header><h2 id="kitchen-hand-title">Tay bài <small>{view.hand.length}</small></h2><span>{mine?(kitchen.pantryLocks?.[view.me]?'Tủ bếp bị khóa':kitchen.usedTool?'Đã dùng dụng cụ':'Dùng tối đa 1 dụng cụ'):view.players[view.me].eliminated?'Đang theo dõi':''}</span></header>
         {blanks>0&&<button className="button outline kitchen-combo" disabled={!enabled||!kitchen.comboTargets?.length} onClick={()=>setSelection({revision:view.revision})}><Icon name="cards" size={17}/> Combo lá trống · {blanks}/{BLANK_COMBO_SIZE}</button>}
         {picking&&<fieldset className="kitchen-targets">
-          <legend>{picking.cardId?'Hủy lượt của ai?':'Lấy ngẫu nhiên 1 lá của ai?'}</legend>
+          <legend>{pickedTool?`${pickedTool.name} · Chọn đối thủ`:'Lấy ngẫu nhiên 1 lá của ai?'}</legend>
           <div>{validTargets?.map(seat=><button key={seat} type="button" className="button outline" aria-pressed={picking.target===seat} disabled={!ready} onClick={()=>setSelection({...picking,target:seat})}>{view.players[seat].name}</button>)}</div>
           <div><button className="button primary" disabled={!ready||picking.target===undefined||!validTargets?.includes(picking.target)} onClick={()=>{
             if(picking.target===undefined)return;
@@ -174,7 +178,7 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
         <div className="kitchen-hand-cards">{view.hand.map((card,index)=>{
           const info=cardInfo(card.face.kind)!;
           return <button key={card.id} className="kitchen-tap-card kitchen-hand-deal" style={{'--deal':`${Math.min(index,5)*37}ms`} as CSSProperties} disabled={!ready||!view.playableIds.includes(card.id)} title={info.text} aria-label={`${info.name}. ${info.text}`} onClick={()=>{
-            if(info.kind==='skip-opponent')setSelection({revision:view.revision,cardId:card.id});
+            if(DRAW_TOOLS.some(tool=>tool.kind===info.kind&&kitchen.toolTargets?.[tool.kind]?.length))setSelection({revision:view.revision,cardId:card.id});
             else onAction({type:'play',player:view.me,cardId:card.id});
           }}><IllustratedCard kind={info.kind}/></button>;
         })}{!view.hand.length&&<p>Tay bài trống.</p>}</div>

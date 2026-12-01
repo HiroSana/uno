@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, SPARKS } from '../src/data/fuse-cats.ts';
+import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, ORIGINAL_DRAW_COPIES, SPARKS } from '../src/data/fuse-cats.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
 import { assertConservation, deserializeGame, serializeGame } from '../src/game/core.ts';
 import { applyAction, createGame as createCurrentGame, getPlayerView } from '../src/game/index.ts';
@@ -323,6 +323,112 @@ test('A reaction cancels a pending tool without shuffling or bypassing turn vali
   assert.notDeepEqual(applied.deck,state.deck);
   assert.deepEqual(applied.deck.map(card=>card.id).sort(),state.deck.map(card=>card.id).sort());
   assert.equal(applied.stats.reshuffles,1);
+});
+
+test('First aid waits for opponents and restores one life, capped at two', () => {
+  const state=createCurrentGame({mode:FUSE_CATS,seed:'first-aid',players:2,dealer:1});
+  const cardId=giveTool(state,'first-aid');
+  assert.equal(applyAction(state,{type:'play',player:0,cardId}).state,state);
+  state.kitchen!.lives[0]=1;
+  const pending=kitchenTurn(state,{type:'play',player:0,cardId});
+  assert.deepEqual(pending.kitchen!.lives,[1,2]);
+  const healed=kitchenTurn(pending,{type:'allow-tool',player:1});
+  assert.deepEqual(healed.kitchen!.lives,[2,2]);
+  assert.equal(healed.current,0);
+  assert.equal(healed.deck.length,state.deck.length);
+});
+
+test('The fan discards harmlessly, and the tongs change only the ending draw', () => {
+  const fan=createCurrentGame({mode:FUSE_CATS,seed:'hood-fan',players:2,dealer:1});
+  const fanId=giveTool(fan,'hood-fan');
+  moveToTop(fan,'flare');
+  const vented=playAndAllow(fan,fanId);
+  assert.equal(vented.current,0);
+  assert.equal(vented.discard.at(-1)?.id,fan.deck.at(-1)?.id);
+  assert.deepEqual(vented.kitchen!.lives,[2,2]);
+  assert.equal(vented.logs.at(-1)?.kind,'kitchen-vent');
+
+  const tongs=createCurrentGame({mode:FUSE_CATS,seed:'bottom-tongs',players:2,dealer:1});
+  const tongsId=giveTool(tongs,'bottom-tongs');
+  moveToTop(tongs,'mitt');
+  tongs.deck.unshift(tongs.deck.pop()!);
+  moveToTop(tongs,'flare');
+  const armed=playAndAllow(tongs,tongsId);
+  assert.equal(armed.kitchen!.drawBottom,true);
+  assert.deepEqual(deserializeGame(serializeGame(armed)),armed);
+  const drawn=kitchenTurn(armed,{type:'draw',player:0});
+  assert.equal(drawn.players[0].hand.at(-1)?.id,tongs.deck[0].id);
+  assert.equal(drawn.deck.at(-1)?.id,tongs.deck.at(-1)?.id);
+  assert.equal(drawn.kitchen!.drawBottom,undefined);
+});
+
+test('A pantry lock restricts tools on one turn while a supply swap keeps both hands private', () => {
+  const state=createCurrentGame({mode:FUSE_CATS,seed:'kitchen-targets',players:3,dealer:2});
+  const lock=giveTool(state,'pantry-lock');
+  const mitt=giveTool(state,'mitt',1);
+  assert.equal(applyAction(state,{type:'play',player:0,cardId:lock,target:0}).state,state);
+  let next=playAndAllow(state,lock,1);
+  assert.deepEqual(next.kitchen!.pantryLocks,[false,true,false]);
+  moveToTop(next,'blank');
+  next=kitchenTurn(next,{type:'draw',player:0});
+  const locked=getPlayerView(next,1);
+  assert.deepEqual(locked.playableIds,[]);
+  assert.equal(locked.canDraw,true);
+  assert.equal(applyAction(next,{type:'play',player:1,cardId:mitt}).state,next);
+  next=kitchenTurn(next,{type:'draw',player:1});
+  assert.deepEqual(next.kitchen!.pantryLocks,[false,false,false]);
+
+  const swap=giveTool(next,'swap-supplies');
+  const original1=next.players[1].hand.map(card=>card.id);
+  const original2=next.players[2].hand.map(card=>card.id).filter(id=>id!==swap);
+  next=playAndAllow(next,swap,1);
+  const after1=next.players[1].hand.map(card=>card.id);
+  const after2=next.players[2].hand.map(card=>card.id);
+  assert.equal(after1.length,original1.length);
+  assert.equal(after2.length,original2.length);
+  assert.equal(after1.filter(id=>original2.includes(id)).length,1);
+  assert.equal(after2.filter(id=>original1.includes(id)).length,1);
+  assert.equal(getPlayerView(next,0).logs.at(-1)?.card,undefined);
+});
+
+test('Salvage skips heat and its own card, while the drawer takes the nearest safe card privately', () => {
+  const salvage=createCurrentGame({mode:FUSE_CATS,seed:'salvage',players:2,dealer:1});
+  const box=giveTool(salvage,'salvage-box');
+  moveToTop(salvage,'mitt');
+  const recoverable=salvage.deck.pop()!;
+  salvage.discard.push(recoverable);
+  moveToTop(salvage,'spark');
+  salvage.discard.push(salvage.deck.pop()!);
+  const recovered=playAndAllow(salvage,box);
+  assert.equal(recovered.players[0].hand.at(-1)?.id,recoverable.id);
+  assert.equal(recovered.discard.at(-1)?.id,box);
+  assert.ok(!recovered.discard.some(card=>card.id===recoverable.id));
+
+  const supply=createCurrentGame({mode:FUSE_CATS,seed:'supply',players:2,dealer:1});
+  const drawer=giveTool(supply,'supply-drawer');
+  for (const kind of ['blank','ember','flare']) moveToTop(supply,kind);
+  const safe=supply.deck.at(-3)!;
+  const stocked=playAndAllow(supply,drawer);
+  assert.equal(stocked.current,0);
+  assert.equal(stocked.players[0].hand.at(-1)?.id,safe.id);
+  assert.deepEqual(stocked.deck,supply.deck.filter(card=>card.id!==safe.id));
+  assert.equal(getPlayerView(stocked,1).logs.at(-1)?.card,undefined);
+});
+
+test('Existing 110-card saves still open after expanding the new-game deck', () => {
+  const state=createCurrentGame({mode:FUSE_CATS,seed:'previous-deck',players:3});
+  const fromPreviousDeck=(card:GameState['deck'][number])=>{
+    const copies=ORIGINAL_DRAW_COPIES[card.face.kind as keyof typeof ORIGINAL_DRAW_COPIES];
+    return Number(card.id.split('-').at(-1))<copies;
+  };
+  state.deck=state.deck.filter(fromPreviousDeck);
+  state.discard=state.discard.filter(fromPreviousDeck);
+  for(const player of state.players)player.hand=player.hand.filter(fromPreviousDeck);
+  if(!state.discard.length)state.discard.push(state.deck.pop()!);
+  state.kitchen!.rules=2;
+  delete state.kitchen!.pantryLocks;
+  assertConservation(state,110);
+  assert.deepEqual(deserializeGame(serializeGame(state)),state);
 });
 
 test('Illustrated card matches finish with a sole winner and preserve the full deck', () => {
