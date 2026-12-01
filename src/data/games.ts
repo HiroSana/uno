@@ -8,7 +8,7 @@ export interface LibraryGame {
   description: string;
   audience: string;
   searchTerms: string[];
-  cover?: string;
+  cover: string;
 }
 
 export const LIBRARY_GAMES: readonly LibraryGame[] = [
@@ -19,6 +19,7 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     description: 'Ghép màu, đổi chiều và hô UNO khi chỉ còn một lá.',
     audience: '2–4 người online hoặc chơi với bot',
     searchTerms: ['Classic', 'Flip', 'No Mercy', 'All Wild', 'Flex', 'Express', '7–0'],
+    cover: '/lobby/uno.jpg',
   },
   {
     id: FUSE_CATS,
@@ -27,7 +28,7 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     description: 'Lật bài úp, né lá cháy và giữ mạng trong căn bếp của hội mèo.',
     audience: '2–4 người online hoặc chơi với bot',
     searchTerms: ['mèo', 'lá cháy', 'bốc bài', 'sinh tồn'],
-    cover: '/fuse-cats.jpg',
+    cover: '/lobby/cats.jpg',
   },
   {
     id: GUILD_ID,
@@ -36,7 +37,7 @@ export const LIBRARY_GAMES: readonly LibraryGame[] = [
     description: 'Tích giảm giá, giữ thẻ và tranh mua kiệt tác trong chợ ba tầng.',
     audience: '2–4 người online hoặc cùng thiết bị',
     searchTerms: ['đá quý', 'thu thập', 'xây dựng bộ bài'],
-    cover: '/guild/cover.jpg',
+    cover: '/lobby/guild.jpg',
   },
 ];
 
