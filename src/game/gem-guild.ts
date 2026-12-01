@@ -1,9 +1,9 @@
-import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GEMS, GUILD_CARDS, GUILD_TARGET, GUILD_TIERS, MINE_LIMIT, REBATE_LIMIT, STONES, emptyGems, emptyWallet, sumGems } from '../data/gem-guild.ts';
-import type { Gem, Gems, GuildCard, Wallet } from '../data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GEM_SUPPLY, GEMS, GUILD_CARDS, GUILD_TARGET, GUILD_TIERS, REBATE_LIMIT, STONES, emptyGems, emptyWallet, sumGems } from '../data/gem-guild.ts';
+import type { Gem, Gems, GuildCard, StoneId, Wallet } from '../data/gem-guild.ts';
 import { hashSeed, shuffle } from './core.ts';
 
 export interface GuildPlayer {name:string;gems:Wallet;discount:Gems;cards:string[];held:{id:string;deposit:Gem}|null;points:number;forfeited?:true;}
-export type GuildAction={type:'mine';gems:Gem[]}|{type:'charge';give:readonly [Gem,Gem]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
+export type GuildAction={type:'mine';gems:StoneId[]}|{type:'reserve';id:string;deposit:Gem}|{type:'craft';id:string}|{type:'trade';give:Gem;take:Gem}|{type:'pass'};
 export interface GuildState {
   turn:number;players:GuildPlayer[];stock:Wallet;market:string[][];decks:string[][];
   finishAt:number|null;passes:number;winners:number[];
@@ -16,18 +16,45 @@ export function createGuild(names:string[],seed:string):GuildState {
   const rng={rng:hashSeed(seed)};
   const decks=GUILD_TIERS.map(({id})=>shuffle(rng,GUILD_CARDS.filter(card=>card.tier===id).map(card=>card.id)));
   const market=GUILD_TIERS.map(({id,slots})=>id===0
-    ?GEM_IDS.map(gem=>decks[0].splice(decks[0].findIndex(card=>CARD_BY_ID.get(card)!.gem===gem),1)[0])
+    ?shuffle(rng,GEM_IDS).slice(0,slots).map(gem=>decks[0].splice(decks[0].findIndex(card=>CARD_BY_ID.get(card)!.gem===gem),1)[0])
     :decks[id].splice(-slots));
-  const supply=names.length+3;
+  const stock=emptyWallet();
+  for(const gem of GEM_IDS)stock[gem]=GEM_SUPPLY;
+  stock.energy=ENERGY_SUPPLY;
   return {
-    turn:0,stock:{ruby:supply,jade:supply,sapphire:supply,amber:supply,energy:ENERGY_SUPPLY},market,decks,finishAt:null,passes:0,winners:[],last:null,
+    turn:0,stock,market,decks,finishAt:null,passes:0,winners:[],last:null,
     players:names.map((name,i)=>({name:name.trim().slice(0,24)||`Hội ${i+1}`,gems:emptyWallet(),discount:emptyGems(),cards:[],held:null,points:0})),
   };
 }
 
 export const guildSeat=(state:Pick<GuildState,'turn'|'players'>)=>state.turn%state.players.length;
 export const bagSize=(player:GuildPlayer)=>sumGems(player.gems)+player.gems.energy+Number(!!player.held);
-export const miningCapacity=(player:GuildPlayer)=>Math.max(0,Math.min(MINE_LIMIT,BAG_LIMIT-bagSize(player)));
+
+export function miningIssue(stock:Wallet,player:GuildPlayer,stones:readonly StoneId[]):string|undefined {
+  const energy=stones.length===1&&stones[0]==='energy';
+  const basic=[...stones].every(gem=>gem!=='energy'&&GEM_IDS.includes(gem));
+  const pair=stones.length===2&&stones[0]===stones[1];
+  const trio=stones.length===3&&new Set(stones).size===3;
+  if(!energy&&!(basic&&(pair||trio)))return 'Chọn 3 đá khác màu, 2 đá cùng màu hoặc 1 Đá Năng Lượng.';
+  if(stones.length>BAG_LIMIT-bagSize(player))return 'Túi chưa đủ chỗ.';
+  const remaining={...stock};
+  for(const gem of stones)if(--remaining[gem]<0)return 'Kho không đủ đá cho lựa chọn này.';
+}
+
+/** Bring a room saved with four colors forward before publishing or applying a move. */
+export function upgradeGuild(state:GuildState,seed:string):void {
+  for(const player of state.players){player.gems.quartz=0;player.discount.quartz=0;}
+  for(const gem of GEM_IDS){
+    const held=state.players.reduce((total,player)=>total+player.gems[gem]+Number(player.held?.deposit===gem),0);
+    state.stock[gem]=GEM_SUPPLY-held;
+  }
+  if(state.last){state.last.inflow.quartz=0;state.last.outflow.quartz=0;}
+  if(state.winners.length)return;
+  const known=new Set([...state.market.flat(),...state.decks.flat(),...state.players.flatMap(player=>player.held?[...player.cards,player.held.id]:player.cards)]);
+  const rng={rng:hashSeed(seed)};
+  for(const {id} of GUILD_TIERS)state.decks[id]=shuffle(rng,[...state.decks[id],...GUILD_CARDS.filter(card=>card.tier===id&&!known.has(card.id)).map(card=>card.id)]);
+  if(state.finishAt!==null&&!state.players.some(player=>!player.forfeited&&player.points>=GUILD_TARGET))state.finishAt=null;
+}
 
 export function quoteGuildCard(player:GuildPlayer,card:GuildCard) {
   const payment=emptyGems();
@@ -109,17 +136,11 @@ export function applyGuildAction(original:GuildState,action:GuildAction,expected
   let depositedPayment:Gem|null=null;
   let text:string;
   if(action.type==='mine') {
-    const colors=action.gems;
-    if(!Array.isArray(colors)||!colors.length||colors.length>miningCapacity(player))return reject('Chọn số viên phù hợp với chỗ còn lại trong túi.');
-    if(new Set(colors).size!==colors.length||colors.some(gem=>!GEM_IDS.includes(gem)||state.stock[gem]<1))return reject('Chọn các màu khác nhau còn trong kho.');
-    for(const gem of colors)inflow[gem]=1;
-    text=`${player.name} lấy ${colors.length} viên.`;
-  }else if(action.type==='charge') {
-    if(!Array.isArray(action.give)||action.give.length!==2)return reject('Chọn đúng hai viên đá thường.');
-    const [first,second]=action.give;
-    if(!state.stock.energy)return reject('Kho đã hết Đá Năng Lượng.');
-    if(first===second||!GEM_IDS.includes(first)||!GEM_IDS.includes(second)||!player.gems[first]||!player.gems[second])return reject('Cần hai viên đá thường khác màu trong túi.');
-    outflow[first]=1;outflow[second]=1;inflow.energy=1;text=`${player.name} đổi 2 viên thường lấy 1 Đá Năng Lượng.`;
+    if(!Array.isArray(action.gems))return reject('Hãy chọn cách lấy đá.');
+    const error=miningIssue(state.stock,player,action.gems);
+    if(error)return reject(error);
+    for(const gem of action.gems)inflow[gem]++;
+    text=action.gems[0]==='energy'?`${player.name} lấy 1 Đá Năng Lượng.`:`${player.name} lấy ${action.gems.length} viên.`;
   }else if(action.type==='trade') {
     if(action.give===action.take||!GEM_IDS.includes(action.give)||!GEM_IDS.includes(action.take)||!player.gems[action.give]||!state.stock[action.take])return reject('Cần một viên trong túi và một viên khác màu trong kho.');
     outflow[action.give]=1;inflow[action.take]=1;text=`${player.name} đổi một viên đá.`;

@@ -1,6 +1,6 @@
 import type { Card, Color, Difficulty, GameAction, PlayerView } from './types.ts';
 import { hashSeed } from './core.ts';
-import { CANCEL_CARD, SPARKS } from '../data/fuse-cats.ts';
+import { CANCEL_CARD, HEAT_LIMIT, SPARKS } from '../data/fuse-cats.ts';
 
 /** Deterministic strategy noise from information this seat may know. Never accepts GameState. */
 function noise(view: PlayerView, salt: string): number {
@@ -112,7 +112,7 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
       return { type: 'blank-combo', player, target };
     }
     const next = nextSeat(view);
-    const useful = [...(heat[player] === 2 ? ['skip-self'] : []), 'radar',
+    const useful = [...(heat[player] === HEAT_LIMIT - 1 ? ['skip-self'] : []), 'radar',
       ...(heat[player] > heat[next] ? ['swap-heat'] : []), ...(heat[player] > 0 ? ['cooler'] : []), 'mitt'];
     for (const kind of useful) {
       const tool = tools.find(card => card.face.kind === kind);

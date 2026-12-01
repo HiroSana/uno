@@ -3,7 +3,7 @@ import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts'
 import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
 import { FUSE_CATS } from '../data/fuse-cats.ts';
 import { endKitchenTurn, settleKitchenEffect } from '../game/fuse-draw.ts';
-import { forfeitGuildSeats, guildSeat, skipGuildTurn } from '../game/gem-guild.ts';
+import { forfeitGuildSeats, guildSeat, skipGuildTurn, upgradeGuild } from '../game/gem-guild.ts';
 import type { GuildState } from '../game/gem-guild.ts';
 import type { GameAction, GameState } from '../game/types.ts';
 import type { RoomMember, RoomRecord } from './types.ts';
@@ -149,9 +149,14 @@ export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string)
       ? now-seenAt(room,member)>=HEARTBEAT_MS
       : !member.offline&&now-seenAt(room,member)>=OFFLINE_MS,
   );
-  if(due(room)>now&&!connectionChanged)return null;
+  const oldGuild=room.guild&&room.guild.stock.quartz===undefined;
+  if(due(room)>now&&!connectionChanged&&!oldGuild)return null;
 
   const next=structuredClone(room);
+  if(oldGuild&&next.guild){
+    upgradeGuild(next.guild,`${room.code}:${room.round}`);
+    next.lastGameRevision++;
+  }
   next.lastActivityAt??=room.updatedAt;
   if(next.status==='playing')next.turnDeadline??=room.updatedAt+TURN_MS;
   for(let event=due(next);event<=now;event=due(next)){

@@ -180,30 +180,31 @@ test('A radar is private, spends the tool action and may take only the second ca
   assert.equal(getPlayerView(next,0).logs.at(-2)?.card?.kind,'flare');
 });
 
-test('Mitt absorbs a heat card while the swap transfers the active seat’s real heat', () => {
+test('Mitt blocks the one-point blast, including after reopening a save from the previous threshold', () => {
   const start=createCurrentGame({mode:FUSE_CATS,seed:'defense',players:3,dealer:2});
   const mitt=giveTool(start,'mitt');
-  start.kitchen!.heat[0]=1;
+  start.kitchen!.heat[0]=2;
   moveToTop(start,'flare');
-  let state=playAndAllow(start,mitt);
+  const restored=deserializeGame(serializeGame(start));
+  assert.deepEqual(restored.kitchen!.heat,[0,0,0]);
+  let state=playAndAllow(restored,mitt);
   state=kitchenTurn(state,{type:'draw',player:0});
-  assert.equal(state.kitchen!.heat[0],1);
+  assert.equal(state.kitchen!.heat[0],0);
   assert.equal(state.kitchen!.lives[0],2);
-  const swap=giveTool(state,'swap-heat');
-  state.kitchen!.heat[1]=2;
-  state=playAndAllow(state,swap);
-  assert.deepEqual(state.kitchen!.heat,[1,0,2]);
+  assert.equal(state.logs.at(-1)?.kind,'fuse-block');
+  assert.equal(state.logs.at(-1)?.count,1);
   assert.equal(state.current,1);
 });
 
-test('Each heat card gives precisely one point and goes into the discard pile', () => {
+test('Each heat card gives one point, costs one life at the new threshold, and goes to the discard pile', () => {
   for(const {kind} of SPARKS) {
     const state=createCurrentGame({mode:FUSE_CATS,seed:kind,players:2,dealer:1});
     moveToTop(state,kind);
     const drawn=kitchenTurn(state,{type:'draw',player:0});
-    assert.equal(drawn.kitchen!.heat[0],1);
-    assert.equal(drawn.kitchen!.lives[0],FUSE_LIVES);
-    assert.equal(drawn.logs.at(-1)?.count,1);
+    assert.equal(drawn.kitchen!.heat[0],0);
+    assert.equal(drawn.kitchen!.lives[0],FUSE_LIVES-1);
+    assert.equal(drawn.logs.find(log=>log.kind==='kitchen-spark')?.count,1);
+    assert.equal(drawn.logs.at(-1)?.kind,'fuse-blast');
     assert.equal(drawn.discard.at(-1)?.id,state.deck.at(-1)?.id);
   }
 });

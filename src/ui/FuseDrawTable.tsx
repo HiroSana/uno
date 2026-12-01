@@ -13,8 +13,6 @@ const cardInfo = (kind: string | undefined) => DRAW_CARDS.find(card => card.kind
 const cardArt = (kind?: CardKind) => `/fuse-cards/${kind??'back'}.jpg`;
 
 function CardArtwork({kind,lazy=false}:{kind?:CardKind;lazy?:boolean}) {
-  const info=cardInfo(kind);
-  if(info&&'icon' in info)return <span className="kitchen-card-symbol"><Icon name={info.icon} size={47}/></span>;
   return <img src={cardArt(kind)} alt="" width={480} height={480} draggable={false} loading={lazy?'lazy':undefined}/>;
 }
 
@@ -102,7 +100,7 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
   view:PlayerView;room:RoomSnapshot|null;connected:boolean;busy:boolean;animated:boolean;
   onAction:(action:GameAction)=>void;onHome:()=>void;onSettings:()=>void;onAgain:()=>void;
 }) {
-  for (const card of DRAW_CARDS) if(!('icon' in card))preload(cardArt(card.kind),{as:'image'});
+  for (const card of DRAW_CARDS) preload(cardArt(card.kind),{as:'image'});
   const kitchen=view.kitchen!;
   const live=view.phase==='turn';
   const mine=live&&view.current===view.me;

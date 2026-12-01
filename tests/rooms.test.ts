@@ -8,7 +8,7 @@ import type { ActionReceipt, RoomRecord, RoomSnapshot, RoomStore } from '../src/
 import type { CardFace, GameAction, GameState, PlayerView } from '../src/game/types.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
 import { FUSE_CATS, REACTION_MS } from '../src/data/fuse-cats.ts';
-import { GUILD_ID } from '../src/data/gem-guild.ts';
+import { GUILD_CARDS, GUILD_ID, GUILD_TIERS } from '../src/data/gem-guild.ts';
 import { guildSeat } from '../src/game/gem-guild.ts';
 import { createWorker } from '../src/server/worker.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -80,13 +80,14 @@ test('Guild rooms synchronize four seats, reject foreign moves and apply a retry
     assert.equal(started.view,null);
     assert.ok(started.guild);
     assert.equal('decks' in started.guild,false);
-    assert.deepEqual(started.guild.deckCounts,[8,9,10]);
+    assert.deepEqual(started.guild.deckCounts,[31,17,18]);
     assertPrivate(started,s.tokens);
-    const mine={type:'mine',gems:['ruby','jade']};
+    const mine={type:'mine',gems:['ruby','jade','quartz']};
     const body={actionId:actionId(),expectedRevision:started.guild.revision,action:mine};
     assert.equal((await s.call(`${path}/action`,'POST',body,s.tokens[1])).data.code,'ILLEGAL_ACTION');
     assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{...mine,player:0}},s.tokens[0])).data.code,'ACTOR_IS_SERVER_OWNED');
-    assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{type:'mine',gems:['energy']}},s.tokens[0])).data.code,'INVALID_GEM');
+    assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{type:'mine',gems:['opal']}},s.tokens[0])).data.code,'INVALID_GEM');
+    assert.equal((await s.call(`${path}/action`,'POST',{...body,action:{type:'charge',give:['ruby','jade']}},s.tokens[0])).data.code,'INVALID_ACTION');
     const submitMine=()=>s.call(`${path}/action`,'POST',body,s.tokens[0]);
     const duplicate=await Promise.all([submitMine(),submitMine()]);
     assert.ok(duplicate.every(reply=>reply.status===200));
@@ -97,10 +98,13 @@ test('Guild rooms synchronize four seats, reject foreign moves and apply a retry
     assert.equal(observed.guild!.stock.ruby,started.guild.stock.ruby-1);
     assert.equal((await s.call(`${path}/action`,'POST',{...body,actionId:actionId()},s.tokens[0])).data.code,'STALE_REVISION');
     let cursor=observed.guild!;
-    for(let i=1;i<=3;i++){
-      const response=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:cursor.revision,action:{type:'pass'}},s.tokens[i]);
+    const nextMoves=[{type:'mine',gems:['sapphire','sapphire']},{type:'mine',gems:['energy']},{type:'pass'}];
+    for(const [i,action] of nextMoves.entries()){
+      const response=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:cursor.revision,action},s.tokens[i+1]);
       assert.equal(response.status,200);cursor=response.data.room!.guild!;
     }
+    assert.equal(cursor.players[1].gems.sapphire,2);
+    assert.equal(cursor.players[2].gems.energy,1);
     const card=cursor.market[0][0];
     const hold=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:cursor.revision,action:{type:'reserve',id:card,deposit:'jade'}},s.tokens[0]);
     assert.equal(hold.status,200);
@@ -119,8 +123,8 @@ test('Guild timeout skips a turn, and absence restores a departed seat’s stone
   try{
     const started=await start(s);
     const mine=async(seat:number,revision:number,gems:string[])=>s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action:{type:'mine',gems}},s.tokens[seat]);
-    const first=await mine(0,started.guild!.revision,['ruby']);
-    const second=await mine(1,first.data.room!.guild!.revision,['sapphire','amber']);
+    const first=await mine(0,started.guild!.revision,['ruby','ruby']);
+    const second=await mine(1,first.data.room!.guild!.revision,['sapphire','amber','quartz']);
     assert.equal(second.status,200);
     time+=20_000;
     await pollAll(s);
@@ -137,6 +141,35 @@ test('Guild timeout skips a turn, and absence restores a departed seat’s stone
     assert.equal(remaining.guild!.players[1].forfeited,true);
     assert.equal(remaining.guild!.stock.sapphire,started.guild!.stock.sapphire);
     assert.notEqual(guildSeat(remaining.guild!),1);
+  }finally{s.sqlite.close();}
+});
+
+test('An existing four-color room receives quartz and the expanded decks once without losing player progress',async()=>{
+  const s=await setup(GUILD_ID);
+  try{
+    await start(s);
+    const room=(await s.store.get(s.code))!;
+    const guild=room.guild!;
+    guild.players[0].points=13;
+    guild.players[0].gems.ruby=2;
+    guild.players[0].discount.jade=1;
+    guild.finishAt=2;
+    const originalTiers=GUILD_TIERS.map(({id})=>GUILD_CARDS.filter(card=>card.tier===id&&card.gem!=='quartz'&&Number(card.id.split('-')[1])<9).map(card=>card.id));
+    guild.market=GUILD_TIERS.map(({id,slots})=>originalTiers[id].splice(0,slots));
+    guild.decks=originalTiers;
+    const legacy=JSON.parse(JSON.stringify(room,(key,value)=>key==='quartz'?undefined:value)) as RoomRecord;
+    assert.equal(await s.store.compareAndSwap(room.version,{...legacy,version:room.version+1}),true);
+    const read=()=>s.call(`/${s.code}`,'GET',undefined,s.tokens[0]);
+    const upgraded=(await read()).data.room!.guild!;
+    assert.equal(upgraded.stock.quartz,7);
+    assert.equal(upgraded.stock.ruby,5);
+    assert.equal(upgraded.players[0].gems.ruby,2);
+    assert.equal(upgraded.players[0].discount.jade,1);
+    assert.equal(upgraded.players[0].points,13);
+    assert.equal(upgraded.finishAt,null);
+    assert.deepEqual(upgraded.market,legacy.guild!.market);
+    assert.deepEqual(upgraded.deckCounts,[31,17,18]);
+    assert.equal((await read()).data.room!.guild!.revision,upgraded.revision);
   }finally{s.sqlite.close();}
 });
 
@@ -160,7 +193,7 @@ test('Guild match completes and rematches with a fresh market and a later revisi
     assert.equal(room.round,2);
     assert.ok(room.guild!.revision>revision);
     assert.equal(room.guild!.turn,0);
-    const stale=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action:{type:'mine',gems:['ruby']}},s.tokens[0]);
+    const stale=await s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action:{type:'mine',gems:['energy']}},s.tokens[0]);
     assert.equal(stale.data.code,'STALE_REVISION');
   }finally{s.sqlite.close();}
 });
@@ -420,7 +453,7 @@ test('Joining and legal moves renew the five-minute clock, and inactivity closes
     const started=await start(s);
     time=420_000;
     const move=await s.call(`${path}/action`,'POST',{
-      actionId:actionId(),expectedRevision:started.guild!.revision,action:{type:'mine',gems:['ruby']},
+      actionId:actionId(),expectedRevision:started.guild!.revision,action:{type:'mine',gems:['ruby','ruby']},
     },s.tokens[0]);
     assert.equal(move.status,200);
     assert.equal(move.data.room!.turnDeadline,time+40_000);

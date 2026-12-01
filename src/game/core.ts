@@ -1,5 +1,5 @@
 import type { Card, CardFace, Color, GameLog, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
-import { DRAW_CARDS, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, HEAT_LIMIT, LEGACY_DRAW_TOOLS, SPARKS } from '../data/fuse-cats.ts';
+import { DRAW_CARDS, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, LEGACY_DRAW_TOOLS, SPARKS, normalizeStoredHeat } from '../data/fuse-cats.ts';
 import type { KitchenStatus } from './types.ts';
 
 export const CLASSIC_COLORS: Color[] = ['red', 'yellow', 'green', 'blue'];
@@ -184,10 +184,12 @@ export function deserializeGame(text: string): GameState {
     if (!!fuse === !!kitchen || s.players.length > 4 || !['turn', 'round-over'].includes(s.phase) || !Array.isArray(lives) || lives.length !== s.players.length ||
       !lives.every((life, i) => integer(life) && life <= FUSE_LIVES && (life === 0) === !!s.players[i].eliminated)) throw new Error('Dữ liệu số mạng không hợp lệ.');
     if (fuse && (!integer(fuse.length) || fuse.length < 1 || fuse.length > FUSE_MAX || typeof fuse.usedTool !== 'boolean' || typeof fuse.shield !== 'boolean' || (fuse.shield && !fuse.usedTool))) throw new Error('Dữ liệu dây cháy không hợp lệ.');
-    if (kitchen && (!Array.isArray(kitchen.heat) || kitchen.heat.length !== s.players.length || kitchen.heat.some(heat => !integer(heat) || heat >= HEAT_LIMIT) ||
+    // Older saves can carry 0–2 heat from before the one-point threshold.
+    if (kitchen && (!Array.isArray(kitchen.heat) || kitchen.heat.length !== s.players.length || kitchen.heat.some(heat => !integer(heat) || heat > 2) ||
       typeof kitchen.usedTool !== 'boolean' || typeof kitchen.guard !== 'boolean' || typeof kitchen.radar !== 'boolean' ||
       ((kitchen.guard || kitchen.radar) && !kitchen.usedTool) || (kitchen.radar && (kitchen.guard || s.deck.length < 2)) ||
       s.players.some(player => player.hand.some(card => !DRAW_HAND_CARDS.some(tool => tool.kind === card.face.kind))))) throw new Error('Dữ liệu bếp mèo không hợp lệ.');
+    if (kitchen) kitchen.heat = kitchen.heat.map(normalizeStoredHeat);
     if (kitchen?.rules === 2) {
       if (!Array.isArray(kitchen.skipping) || kitchen.skipping.length !== s.players.length || kitchen.skipping.some(value => typeof value !== 'boolean')) throw new Error('Dữ liệu mất lượt bị lỗi.');
       const effect = kitchen.effect;

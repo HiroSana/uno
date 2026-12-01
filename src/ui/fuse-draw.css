@@ -29,8 +29,6 @@
 .kitchen-card-shuffle-draw { --card-edge:#b9e97e; }
 .kitchen-card-cancel-tool { --card-edge:#d7a0ff; }
 .kitchen-card-blank { --card-edge:#d1c3dd; }
-.kitchen-card-symbol { display:grid; place-items:center; flex:1; min-height:0; color:var(--card-edge); background:radial-gradient(ellipse,color-mix(in srgb,var(--card-edge) 30%,#231631),#21172d 85%); }
-.kitchen-card-symbol svg { width:46%; height:auto; max-width:58px; filter:drop-shadow(0 0 10px color-mix(in srgb,var(--card-edge) 56%,transparent)); }
 .kitchen-card-face img { display: block; flex: 1; width: 100%; min-height: 0; object-fit: cover; }
 .kitchen-card-title { display: grid; gap: 1px; padding: 5px 4px; border-top: 1px solid color-mix(in srgb,var(--card-edge) 48%,transparent); }
 .kitchen-card-title b { font-size: clamp(.68rem,2vw,.92rem); line-height: 1.2; }
@@ -39,7 +37,6 @@
 .kitchen-card-legend { display: grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap: 8px; list-style: none; margin: 12px 0 0; padding: 0; }
 .kitchen-card-legend li { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 5px; border-radius: 7px; background: #302747; }
 .kitchen-card-legend img { width: 46px; height: 46px; object-fit: cover; border-radius: 5px; }
-.kitchen-card-legend .kitchen-card-symbol { flex:0 0 46px; height:46px; border-radius:5px; }
 .kitchen-card-legend strong { font-size: .81rem; }
 .kitchen-card-legend p { font-size: .73rem; line-height: 1.35; color: #dbcae5; }
 

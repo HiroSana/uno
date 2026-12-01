@@ -158,12 +158,8 @@ function guildAction(value:unknown):GuildAction {
   switch(raw.type){
     case 'mine':
       fields('gems');
-      if(!Array.isArray(raw.gems)||raw.gems.length<1||raw.gems.length>2)fail(400,'INVALID_GEM','Chọn một hoặc hai màu đá thường.');
-      return {type:'mine',gems:raw.gems.map(stone)};
-    case 'charge':
-      fields('give');
-      if(!Array.isArray(raw.give)||raw.give.length!==2)fail(400,'INVALID_GEM','Chọn hai đá để nạp năng lượng.');
-      return {type:'charge',give:[stone(raw.give[0]),stone(raw.give[1])]};
+      if(!Array.isArray(raw.gems)||raw.gems.length<1||raw.gems.length>3)fail(400,'INVALID_GEM','Chọn từ một đến ba viên trong kho.');
+      return {type:'mine',gems:raw.gems.map(gem=>gem==='energy'?gem:stone(gem))};
     case 'trade': fields('give','take');return {type:'trade',give:stone(raw.give),take:stone(raw.take)};
     case 'reserve': fields('id','deposit');return {type:'reserve',id:card(),deposit:stone(raw.deposit)};
     case 'craft': fields('id');return {type:'craft',id:card()};

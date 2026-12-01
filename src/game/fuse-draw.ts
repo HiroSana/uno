@@ -1,4 +1,4 @@
-import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_HAND_SIZE, DRAW_RULES, DRAW_TOOLS, FUSE_CATS, FUSE_LIVES, HEAT_LIMIT, SPARKS } from '../data/fuse-cats.ts';
+import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_HAND_SIZE, DRAW_RULES, DRAW_TOOLS, FUSE_CATS, FUSE_LIVES, HEAT_LIMIT, SPARKS, normalizeStoredHeat } from '../data/fuse-cats.ts';
 import { baseView, createBase, finishRound, livingSeats, logEvent, nextPlayer, random, shuffle } from './core.ts';
 import type { ActionResult, Card, EngineAdapter, GameAction, GameOptions, GameState, KitchenEffect } from './types.ts';
 import { validateTurn } from './variant-shared.ts';
@@ -153,7 +153,7 @@ function applyHeat(state: GameState, seat: number, card?: Card): void {
   const blocked = kitchen.guard ? heat : 0;
   logEvent(state, 'kitchen-spark', card ? `${actor.name} lật một lá Nhiệt (+1).` : `${actor.name} gặp sức nóng cuối chồng (+2).`, seat, card?.face, heat);
   if (blocked) logEvent(state, 'fuse-block', `Găng bếp của ${actor.name} chặn ${blocked} Nhiệt.`, seat, undefined, blocked);
-  kitchen.heat[seat] += heat - blocked;
+  kitchen.heat[seat] = normalizeStoredHeat(kitchen.heat[seat]) + heat - blocked;
   if (kitchen.heat[seat] < HEAT_LIMIT) return;
 
   kitchen.heat[seat] = 0;
@@ -212,7 +212,7 @@ export const fuseDrawAdapter: EngineAdapter = {
     const canReact = canRespond(state, player);
     const effect = kitchen.effect;
     view.kitchen = {
-      heat: [...kitchen.heat], lives: [...kitchen.lives], usedTool: kitchen.usedTool, guard: kitchen.guard,
+      heat: kitchen.heat.map(normalizeStoredHeat), lives: [...kitchen.lives], usedTool: kitchen.usedTool, guard: kitchen.guard,
       ...(canAct && kitchen.radar ? { choices: state.deck.slice(-2).reverse().map(card => ({ ...card.face })) } : {}),
       ...(kitchen.skipping ? { skipping: [...kitchen.skipping], canRespond: canReact,
         comboTargets: blankCount(view.hand) >= BLANK_COMBO_SIZE ? availableTargets.filter(seat => state.players[seat].hand.length > 0) : [],

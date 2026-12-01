@@ -18,7 +18,8 @@ export const FUSE_RULES = [
   'Mất hết mạng thì rời bàn. Mèo còn trụ cuối cùng thắng. Trong phòng online, hết giờ sẽ tự bốc thường.',
 ];
 
-export const HEAT_LIMIT = 3;
+export const HEAT_LIMIT = 1;
+export const normalizeStoredHeat = (heat: number) => Math.min(heat, HEAT_LIMIT - 1);
 export const DRAW_HAND_SIZE = 5;
 export const REACTION_MS = 8_000;
 export const BLANK_COMBO_SIZE = 3;
@@ -30,13 +31,13 @@ export const LEGACY_DRAW_TOOLS = [
 ] as const;
 export const DRAW_TOOLS = [
   ...LEGACY_DRAW_TOOLS,
-  { kind: 'skip-self', name: 'Bỏ lượt', color: 'teal', badge: 'Không bốc', icon: 'exit', text: 'Kết thúc lượt của bạn ngay, không cần bốc bài.' },
-  { kind: 'skip-opponent', name: 'Hủy lượt', color: 'pink', badge: 'Chặn 1 lượt', icon: 'clock', text: 'Chọn một đối thủ còn trong ván. Họ mất lượt kế tiếp một lần.' },
-  { kind: 'shuffle-draw', name: 'Xào bài', color: 'green', badge: 'Xáo chồng úp', icon: 'refresh', text: 'Xào ngẫu nhiên các lá còn lại trong chồng úp.' },
+  { kind: 'skip-self', name: 'Bỏ lượt', color: 'teal', badge: 'Không bốc', text: 'Kết thúc lượt của bạn ngay, không cần bốc bài.' },
+  { kind: 'skip-opponent', name: 'Hủy lượt', color: 'pink', badge: 'Chặn 1 lượt', text: 'Chọn một đối thủ còn trong ván. Họ mất lượt kế tiếp một lần.' },
+  { kind: 'shuffle-draw', name: 'Xào bài', color: 'green', badge: 'Xáo chồng úp', text: 'Xào ngẫu nhiên các lá còn lại trong chồng úp.' },
 ] as const;
 export type DrawToolKind = typeof DRAW_TOOLS[number]['kind'];
-export const CANCEL_CARD = { kind: 'cancel-tool', name: 'Hủy hiệu ứng', color: 'purple', badge: 'Phản ứng', icon: 'close', text: 'Đánh khi đối thủ vừa dùng lá chức năng để ngăn hiệu ứng. Cả hai lá đều vào chồng bỏ.' } as const;
-export const BLANK_CARD = { kind: 'blank', name: 'Lá trống', color: 'purple', badge: 'Combo 3 lá', icon: 'cards', text: 'Một lá riêng lẻ không có hiệu ứng. Dùng 3 lá để lấy ngẫu nhiên 1 lá của đối thủ bạn chọn.' } as const;
+export const CANCEL_CARD = { kind: 'cancel-tool', name: 'Hủy hiệu ứng', color: 'purple', badge: 'Phản ứng', text: 'Đánh khi đối thủ vừa dùng lá chức năng để ngăn hiệu ứng. Cả hai lá đều vào chồng bỏ.' } as const;
+export const BLANK_CARD = { kind: 'blank', name: 'Lá trống', color: 'purple', badge: 'Combo 3 lá', text: 'Một lá riêng lẻ không có hiệu ứng. Dùng 3 lá để lấy ngẫu nhiên 1 lá của đối thủ bạn chọn.' } as const;
 export const SPARKS = [
   { kind: 'spark', name: 'Tia lửa', color: 'yellow', badge: '+1 Nhiệt', text: 'Người vừa bốc nhận 1 điểm Nhiệt. Đưa lá vào chồng bỏ.' },
   { kind: 'ember', name: 'Than hồng', color: 'orange', badge: '+1 Nhiệt', text: 'Người vừa bốc nhận 1 điểm Nhiệt. Đưa lá vào chồng bỏ.' },
@@ -58,7 +59,7 @@ export const DRAW_RULES = [
   'Dùng 3 lá trống trên tay để lấy ngẫu nhiên 1 lá từ một đối thủ còn trong ván có bài. Bạn chỉ chọn đối thủ. Combo không tiêu tốn lượt dùng lá chức năng.',
   `Khi một lá chức năng được đánh, đối thủ có ${REACTION_MS / 1000} giây để dùng Hủy hiệu ứng hoặc cho phép lá chạy. Lá bị hủy vẫn vào chồng bỏ.`,
   'Hủy lượt làm đối thủ được chọn mất đúng lượt kế tiếp. Xào bài trộn lại chồng úp.',
-  'Mỗi lá Nhiệt cộng đúng 1 điểm trước khi tính Găng bếp rồi vào chồng bỏ. Đạt 3 Nhiệt thì mất 1 mạng và đặt Nhiệt về 0.',
+  `Mỗi lá Nhiệt cộng đúng 1 điểm trước khi tính Găng bếp rồi vào chồng bỏ. Đạt ${HEAT_LIMIT} Nhiệt thì mất 1 mạng và đặt Nhiệt về 0.`,
   'Radar cho bạn xem riêng hai lá đầu và chọn bốc một. Lá còn lại giữ ở trên cùng.',
   'Mèo cuối cùng còn mạng thắng. Khi hết chồng úp, bốc vẫn gây 2 Nhiệt. Hết giờ online sẽ tự bốc lá trên cùng.',
 ];

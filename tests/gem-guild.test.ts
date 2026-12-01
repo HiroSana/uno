@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GUILD_CARDS, GUILD_TARGET } from '../src/data/gem-guild.ts';
+import { BAG_LIMIT, CARD_BY_ID, ENERGY_SUPPLY, GEM_IDS, GEM_SUPPLY, GUILD_CARDS, GUILD_TARGET, sumGems } from '../src/data/gem-guild.ts';
 import type { StoneId } from '../src/data/gem-guild.ts';
-import { applyGuildAction, bagSize, createGuild, miningCapacity, quoteGuildCard } from '../src/game/gem-guild.ts';
+import { applyGuildAction, bagSize, createGuild, quoteGuildCard } from '../src/game/gem-guild.ts';
 import type { GuildAction, GuildState } from '../src/game/gem-guild.ts';
 
 function act(state:GuildState,action:GuildAction) {
   const result=applyGuildAction(state,action,state.turn);
   assert.equal(result.error,undefined);
-  for(const gem of GEM_IDS)assert.equal(result.state.stock[gem]+result.state.players.reduce((total,player)=>total+player.gems[gem]+Number(player.held?.deposit===gem),0),state.players.length+3);
+  for(const gem of GEM_IDS)assert.equal(result.state.stock[gem]+result.state.players.reduce((total,player)=>total+player.gems[gem]+Number(player.held?.deposit===gem),0),GEM_SUPPLY);
   assert.equal(result.state.stock.energy+result.state.players.reduce((total,player)=>total+player.gems.energy,0),ENERGY_SUPPLY);
   return result.state;
 }
@@ -28,41 +28,47 @@ function fund(state:GuildState,seat:number,color:StoneId,count:number) {
   state.players[seat].gems[color]+=count;state.stock[color]-=count;
 }
 
-test('Any two stocked colors can be collected once, with no duplicate color or stale turn',()=>{
+test('All five ordinary stacks start with seven stones in every supported seat count',()=>{
+  for(const seats of [2,3,4]){
+    const state=createGuild(Array.from({length:seats},(_,i)=>String(i)),String(seats));
+    assert.equal(GEM_IDS.length,5);
+    for(const color of GEM_IDS)assert.equal(state.stock[color],7);
+    assert.equal(state.stock.energy,3);
+  }
+});
+
+test('Collect exactly three different ordinary stones, a matching pair, or a single energy stone',()=>{
   const initial=createGuild(['Một','Hai'],'mine');
-  assert.equal(miningCapacity(initial.players[0]),2);
-  const action={type:'mine',gems:['ruby','sapphire']} satisfies GuildAction;
+  const action={type:'mine',gems:['ruby','sapphire','quartz']} satisfies GuildAction;
   const state=act(initial,action);
   assert.equal(state.players[0].gems.ruby,1);
   assert.equal(state.players[0].gems.sapphire,1);
-  assert.equal(state.last!.inflow.ruby,1);
+  assert.equal(state.players[0].gems.quartz,1);
   assert.equal(applyGuildAction(state,action,0).state,state);
-  assert.equal(applyGuildAction(state,{type:'mine',gems:['ruby','ruby']},state.turn).state,state);
-  assert.equal(applyGuildAction(state,{type:'mine',gems:['ruby','jade','sapphire']},state.turn).state,state);
-  fund(state,0,'amber',state.stock.amber);
-  assert.equal(applyGuildAction(state,{type:'mine',gems:['amber']},state.turn).state,state);
+  const pair=act(state,{type:'mine',gems:['quartz','quartz']});
+  assert.equal(pair.players[1].gems.quartz,2);
+  assert.equal(pair.last!.inflow.quartz,2);
+  const energy=act(pair,{type:'mine',gems:['energy']});
+  assert.equal(energy.players[0].gems.energy,1);
+  assert.equal(energy.stock.energy,ENERGY_SUPPLY-1);
+  assert.equal(energy.players[0].gems.quartz,1);
+  for(const gems of [['amber'],['jade','amber'],['jade','amber','jade'],['jade','energy'],['jade','amber','energy']] as const){
+    assert.equal(applyGuildAction(energy,{type:'mine',gems:[...gems]},energy.turn).state,energy);
+  }
 });
 
-test('Charging returns two different basic stones and takes one energy stone from the shared supply',()=>{
-  const initial=createGuild(['Một','Hai'],'energy');
-  fund(initial,0,'ruby',3);
-  fund(initial,0,'jade',4);
-  fund(initial,0,'energy',1);
-  assert.equal(bagSize(initial.players[0]),BAG_LIMIT);
-  assert.equal(miningCapacity(initial.players[0]),0);
-  assert.equal(applyGuildAction(initial,{type:'charge',give:['ruby','ruby']},0).state,initial);
-  assert.equal(applyGuildAction(initial,{type:'charge',give:['jade','amber']},0).state,initial);
-  const charged=act(initial,{type:'charge',give:['ruby','jade']});
-  assert.equal(charged.players[0].gems.energy,2);
-  assert.equal(charged.stock.energy,ENERGY_SUPPLY-2);
-  assert.equal(charged.stock.ruby,initial.stock.ruby+1);
-  assert.equal(charged.stock.jade,initial.stock.jade+1);
-  assert.equal(charged.last!.inflow.energy,1);
-  assert.equal(bagSize(charged.players[0]),BAG_LIMIT-1);
-  fund(charged,1,'energy',charged.stock.energy);
-  fund(charged,1,'amber',1);
-  fund(charged,1,'sapphire',1);
-  assert.equal(applyGuildAction(charged,{type:'charge',give:['amber','sapphire']},charged.turn).state,charged);
+test('The stock and bag must fit all stones before a collection can be confirmed',()=>{
+  const state=createGuild(['Một','Hai','Ba'],'short-stock');
+  fund(state,1,'jade',6);
+  fund(state,2,'quartz',7);
+  fund(state,1,'energy',2);
+  fund(state,2,'energy',1);
+  for(const gems of [['jade','jade'],['jade','ruby','quartz'],['energy']] as const){
+    assert.match(applyGuildAction(state,{type:'mine',gems:[...gems]},0).error!,/Kho không đủ/);
+  }
+  fund(state,0,'amber',7);
+  assert.equal(bagSize(state.players[0]),BAG_LIMIT-1);
+  assert.match(applyGuildAction(state,{type:'mine',gems:['ruby','ruby']},0).error!,/Túi/);
 });
 
 test('Energy pays only shortages after the discount, deposit and available matching stones',()=>{
@@ -73,26 +79,32 @@ test('Energy pays only shortages after the discount, deposit and available match
   fund(initial,0,'energy',1);
   initial.players[0].discount.sapphire=1;
   let state=act(initial,{type:'reserve',id:card.id,deposit:'jade'});
-  state=act(state,{type:'mine',gems:['ruby']});
+  state=act(state,{type:'mine',gems:['ruby','ruby']});
   const quote=quoteGuildCard(state.players[0],card);
   assert.equal(quote.credit,'jade');
-  assert.equal(quote.energyCost,2);
+  assert.equal(quote.energyCost,3);
   assert.equal(quote.affordable,false);
   assert.equal(applyGuildAction(state,{type:'craft',id:card.id},state.turn).state,state);
   fund(state,0,'energy',2);
   state=act(state,{type:'craft',id:card.id});
-  assert.equal(state.players[0].gems.energy,1);
-  assert.equal(state.stock.energy,ENERGY_SUPPLY-1);
+  assert.equal(state.players[0].gems.energy,0);
+  assert.equal(state.stock.energy,ENERGY_SUPPLY);
   assert.equal(state.players[0].gems.jade,0);
   assert.equal(state.players[0].gems.sapphire,0);
-  assert.equal(state.last!.outflow.energy,2);
+  assert.equal(state.last!.outflow.energy,3);
   assert.equal(state.last!.outflow.jade,2);
 });
 
 test('All three tiers open together, with distinct starter colors and more points in masterpieces',()=>{
   const initial=createGuild(['Một','Hai'],'tiers');
   assert.deepEqual(initial.market.map(row=>row.length),[4,3,2]);
-  assert.deepEqual(initial.market[0].map(id=>CARD_BY_ID.get(id)!.gem),GEM_IDS);
+  assert.equal(new Set(initial.market[0].map(id=>CARD_BY_ID.get(id)!.gem)).size,4);
+  assert.deepEqual(initial.decks.map((deck,tier)=>deck.length+initial.market[tier].length),[35,20,20]);
+  for(const [tier,[minimum,maximum]] of [[2,4],[5,7],[8,10]].entries()){
+    const cards=GUILD_CARDS.filter(card=>card.tier===tier);
+    assert.ok(cards.some(card=>card.cost.quartz>0));
+    assert.ok(cards.every(card=>sumGems(card.cost)>=minimum&&sumGems(card.cost)<=maximum));
+  }
   assert.equal(new Set([...initial.market.flat(),...initial.decks.flat()]).size,GUILD_CARDS.length);
   assert.ok(GUILD_CARDS.filter(card=>card.tier===0).every(card=>card.points<=1));
   assert.ok(GUILD_CARDS.filter(card=>card.tier===2).every(card=>card.points>=3));
@@ -104,10 +116,27 @@ test('All three tiers open together, with distinct starter colors and more point
   assert.equal(reserved.market[2][0],initial.decks[2].at(-1));
 });
 
+test('Affordability and payment use discounts without changing the card’s printed price',()=>{
+  const state=createGuild(['Một','Hai'],'printed-price');
+  const card=market(state,'ruby-0');
+  const originalPrice=structuredClone(card.cost);
+  fund(state,0,'jade',1);
+  fund(state,0,'amber',1);
+  state.players[0].discount.sapphire=1;
+  assert.equal(quoteGuildCard(state.players[0],card).affordable,true);
+  assert.equal(quoteGuildCard(state.players[1],card).affordable,false);
+  const purchased=act(state,{type:'craft',id:card.id});
+  assert.deepEqual(card.cost,originalPrice);
+  assert.equal(card.cost.sapphire,1);
+  assert.equal(purchased.last!.outflow.sapphire,0);
+  assert.equal(sumGems(purchased.last!.outflow),2);
+});
+
 test('Reservation refills the slot, locks a deposit and applies it plus prior discounts at purchase',()=>{
   const initial=createGuild(['Một','Hai'],'hold');
-  const card=market(initial,'ruby-1');
-  fund(initial,0,'jade',2);
+  const card=market(initial,'ruby-0');
+  fund(initial,0,'jade',1);
+  fund(initial,0,'amber',1);
   initial.players[0].discount.sapphire=1;
   const before=initial.market[0].length;
   let state=act(initial,{type:'reserve',id:card.id,deposit:'jade'});
@@ -115,16 +144,16 @@ test('Reservation refills the slot, locks a deposit and applies it plus prior di
   assert.equal(state.market[0].includes(card.id),false);
   assert.equal(bagSize(state.players[0]),2);
   assert.ok(applyGuildAction(state,{type:'craft',id:card.id},state.turn).error);
-  state=act(state,{type:'mine',gems:['jade','sapphire']});
+  state=act(state,{type:'mine',gems:['jade','sapphire','quartz']});
   const quote=quoteGuildCard(state.players[0],card);
-  assert.equal(quote.payment.jade,1);
+  assert.equal(quote.payment.jade,0);
   assert.equal(quote.payment.sapphire,0);
   assert.equal(quote.credit,'jade');
   state=act(state,{type:'craft',id:card.id});
   assert.equal(state.players[0].held,null);
   assert.equal(state.players[0].points,card.points);
   assert.equal(state.players[0].discount.ruby,1);
-  assert.equal(state.last!.outflow.jade,2);
+  assert.equal(state.last!.outflow.jade,1);
   assert.ok(state.players[0].cards.includes(card.id));
 });
 
@@ -132,17 +161,29 @@ test('An unmatched deposit comes back and the player may trade even with a full 
   const initial=createGuild(['Một','Hai'],'refund');
   const card=market(initial,'ruby-0');
   for(const [gem,count] of [['ruby',1],['jade',3],['sapphire',4]] as const)fund(initial,0,gem,count);
-  assert.equal(miningCapacity(initial.players[0]),0);
+  assert.equal(bagSize(initial.players[0]),BAG_LIMIT);
   let state=act(initial,{type:'trade',give:'sapphire',take:'amber'});
-  state=act(state,{type:'mine',gems:['jade','sapphire']});
+  state=act(state,{type:'mine',gems:['jade','sapphire','quartz']});
   state=act(state,{type:'reserve',id:card.id,deposit:'ruby'});
-  state=act(state,{type:'mine',gems:['sapphire','amber']});
+  state=act(state,{type:'mine',gems:['sapphire','amber','quartz']});
   state=act(state,{type:'craft',id:card.id});
   assert.equal(state.players[0].gems.ruby,1);
   assert.equal(state.players[0].held,null);
 });
 
-test('The target closes after equal turns, then ranks by points and workshop diversity',()=>{
+test('Thirteen points do not start the final round',()=>{
+  const state=createGuild(['Một','Hai'],'old-target');
+  const card=market(state,'ruby-2');
+  state.players[0].points=12;
+  for(const gem of GEM_IDS)fund(state,0,gem,card.cost[gem]);
+  const result=act(state,{type:'craft',id:card.id});
+  assert.equal(result.players[0].points,13);
+  assert.equal(result.finishAt,null);
+  assert.deepEqual(result.winners,[]);
+});
+
+test('Sixteen points trigger the final round and rank after equal turns',()=>{
+  assert.equal(GUILD_TARGET,16);
   let state=createGuild(['Một','Hai'],'rank');
   const first=market(state,'ruby-2');
   const second=market(state,'jade-2');
