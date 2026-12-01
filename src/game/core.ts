@@ -188,6 +188,7 @@ export function deserializeGame(text: string): GameState {
     if (kitchen && (!Array.isArray(kitchen.heat) || kitchen.heat.length !== s.players.length || kitchen.heat.some(heat => !integer(heat) || heat > 2) ||
       typeof kitchen.usedTool !== 'boolean' || typeof kitchen.guard !== 'boolean' || typeof kitchen.radar !== 'boolean' ||
       ((kitchen.guard || kitchen.radar) && !kitchen.usedTool) || (kitchen.radar && (kitchen.guard || s.deck.length < 2)) ||
+      (kitchen.coats !== undefined && (!Array.isArray(kitchen.coats) || kitchen.coats.length !== s.players.length || kitchen.coats.some((coat, seat) => typeof coat !== 'boolean' || (coat && s.players[seat].eliminated)))) ||
       s.players.some(player => player.hand.some(card => !DRAW_HAND_CARDS.some(tool => tool.kind === card.face.kind))))) throw new Error('Dữ liệu bếp mèo không hợp lệ.');
     if (kitchen) kitchen.heat = kitchen.heat.map(normalizeStoredHeat);
     if (kitchen?.rules === 2) {

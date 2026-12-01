@@ -1,7 +1,7 @@
 import { preload } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_CARDS, DRAW_RULES, FUSE_LIVES, FUSE_TITLE, HEAT_LIMIT, REACTION_MS } from '../data/fuse-cats.ts';
+import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_CARDS, DRAW_RULES, FIRE_COAT, FUSE_LIVES, FUSE_TITLE, HEAT_LIMIT, REACTION_MS } from '../data/fuse-cats.ts';
 import type { GameAction, GameLog, PlayerView } from '../game/types.ts';
 import type { RoomSnapshot } from '../server/types.ts';
 import { CinematicBurst } from './CinematicBurst.tsx';
@@ -10,7 +10,7 @@ import { TurnClock } from './TableFeedback.tsx';
 
 type CardKind = typeof DRAW_CARDS[number]['kind'];
 const cardInfo = (kind: string | undefined) => DRAW_CARDS.find(card => card.kind === kind);
-const cardArt = (kind?: CardKind) => `/fuse-cards/${kind??'back'}.jpg`;
+const cardArt = (kind?: CardKind) => `/fuse-cards/${kind===FIRE_COAT.kind?FIRE_COAT.art:kind??'back'}.jpg`;
 
 function CardArtwork({kind,lazy=false}:{kind?:CardKind;lazy?:boolean}) {
   return <img src={cardArt(kind)} alt="" width={480} height={480} draggable={false} loading={lazy?'lazy':undefined}/>;
@@ -126,6 +126,7 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
       <div className="kitchen-seat-name"><span aria-hidden="true">{['✦','◆','●','◒'][seat]}</span><strong>{seat===view.me?'Bạn':player.name}</strong><small>{player.count} lá</small></div>
       <div className="kitchen-seat-pips"><span className="fuse-hearts" role="img" aria-label={`${kitchen.lives[seat]} mạng`}>{Array.from({length:FUSE_LIVES},(_,i)=><span key={i} aria-hidden="true">{i<kitchen.lives[seat]?'♥':'♡'}</span>)}</span><HeatPips amount={kitchen.heat[seat]}/></div>
       {kitchen.skipping?.[seat]&&<small className="kitchen-skip-seat"><Icon name="clock" size={13}/> Mất lượt kế tiếp</small>}
+      {kitchen.coats?.[seat]&&<small className="kitchen-coat-seat"><Icon name="shield" size={13}/> Áo chống lửa</small>}
     </li>)}</ul>
 
     <div className="kitchen-board">

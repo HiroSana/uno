@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, SPARKS } from '../src/data/fuse-cats.ts';
+import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, SPARKS } from '../src/data/fuse-cats.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
 import { assertConservation, deserializeGame, serializeGame } from '../src/game/core.ts';
 import { applyAction, createGame as createCurrentGame, getPlayerView } from '../src/game/index.ts';
@@ -207,6 +207,49 @@ test('Each heat card gives one point, costs one life at the new threshold, and g
     assert.equal(drawn.logs.at(-1)?.kind,'fuse-blast');
     assert.equal(drawn.discard.at(-1)?.id,state.deck.at(-1)?.id);
   }
+});
+
+test('A fire coat survives safe draws and protects once, after any active mitt', () => {
+  let state=createCurrentGame({mode:FUSE_CATS,seed:'coat-protection',players:2,dealer:1});
+  const coat=giveTool(state,FIRE_COAT.kind);
+  state=playAndAllow(state,coat);
+  assert.deepEqual(getPlayerView(state,1).kitchen!.coats,[true,false]);
+  const draw=(kind:string)=>{
+    moveToTop(state,kind);
+    state=kitchenTurn(state,{type:'draw',player:state.current});
+  };
+  draw('blank');
+  draw('blank');
+  const extraCoat=giveTool(state,FIRE_COAT.kind);
+  assert.ok(!getPlayerView(state,0).playableIds.includes(extraCoat));
+  assert.equal(applyAction(state,{type:'play',player:0,cardId:extraCoat}).state,state);
+  state=deserializeGame(serializeGame(state));
+  state=playAndAllow(state,giveTool(state,'mitt'));
+  draw('spark');
+  assert.equal(state.kitchen!.lives[0],FUSE_LIVES);
+  assert.equal(state.kitchen!.coats![0],true);
+  draw('blank');
+  draw('ember');
+  assert.equal(state.kitchen!.lives[0],FUSE_LIVES);
+  assert.equal(state.kitchen!.coats![0],false);
+  assert.match(state.logs.at(-1)!.text,/Áo chống lửa/);
+  draw('blank');
+  draw('flare');
+  assert.equal(state.kitchen!.lives[0],FUSE_LIVES-1);
+});
+
+test('Cancelling a fire coat leaves the owner unprotected', () => {
+  const state=createCurrentGame({mode:FUSE_CATS,seed:'cancel-coat',players:2,dealer:1});
+  delete state.kitchen!.coats;
+  const coat=giveTool(state,FIRE_COAT.kind);
+  const counter=giveTool(state,'cancel-tool',1);
+  const waiting=kitchenTurn(state,{type:'play',player:0,cardId:coat});
+  assert.equal(waiting.kitchen!.coats,undefined);
+  const cancelled=kitchenTurn(waiting,{type:'play',player:1,cardId:counter});
+  assert.equal(cancelled.kitchen!.coats,undefined);
+  assert.equal(cancelled.logs.at(-1)?.kind,'kitchen-cancel');
+  moveToTop(cancelled,'spark');
+  assert.equal(kitchenTurn(cancelled,{type:'draw',player:0}).kitchen!.lives[0],FUSE_LIVES-1);
 });
 
 test('Blank combo rejects invalid targets and takes exactly one hidden card from the chosen seat', () => {

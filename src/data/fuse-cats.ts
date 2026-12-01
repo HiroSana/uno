@@ -23,10 +23,12 @@ export const normalizeStoredHeat = (heat: number) => Math.min(heat, HEAT_LIMIT -
 export const DRAW_HAND_SIZE = 5;
 export const REACTION_MS = 8_000;
 export const BLANK_COMBO_SIZE = 3;
+// The card kind is persisted in existing hands, decks, and pending effects.
+export const FIRE_COAT = { kind: 'swap-heat', name: 'Áo chống lửa', color: 'purple', badge: 'Chặn 1 lần', art: 'fire-coat', text: 'Mặc áo để chặn trọn lần nhận Nhiệt kế tiếp, kể cả ở lượt sau. Áo mất sau khi chặn và chỉ mặc được một áo.' } as const;
 export const LEGACY_DRAW_TOOLS = [
   { kind: 'cooler', name: 'Bình lạnh', color: 'teal', badge: '−2 nhiệt', text: 'Giảm 2 nấc nhiệt của bạn.' },
   { kind: 'mitt', name: 'Găng bếp', color: 'orange', badge: 'Đỡ nhiệt', text: 'Chặn tối đa 2 điểm Nhiệt ở lần bốc tiếp theo của lượt.' },
-  { kind: 'swap-heat', name: 'Hoán nhiệt', color: 'purple', badge: 'Đổi nhiệt', text: 'Đổi nhiệt của bạn với mèo còn sống kế tiếp.' },
+  FIRE_COAT,
   { kind: 'radar', name: 'Radar bếp', color: 'green', badge: 'Xem 2 lá', text: 'Xem riêng hai lá đầu và chọn một lá để bốc. Lá kia nằm lại trên chồng.' },
 ] as const;
 export const DRAW_TOOLS = [
@@ -59,7 +61,8 @@ export const DRAW_RULES = [
   'Dùng 3 lá trống trên tay để lấy ngẫu nhiên 1 lá từ một đối thủ còn trong ván có bài. Bạn chỉ chọn đối thủ. Combo không tiêu tốn lượt dùng lá chức năng.',
   `Khi một lá chức năng được đánh, đối thủ có ${REACTION_MS / 1000} giây để dùng Hủy hiệu ứng hoặc cho phép lá chạy. Lá bị hủy vẫn vào chồng bỏ.`,
   'Hủy lượt làm đối thủ được chọn mất đúng lượt kế tiếp. Xào bài trộn lại chồng úp.',
-  `Mỗi lá Nhiệt cộng đúng 1 điểm trước khi tính Găng bếp rồi vào chồng bỏ. Đạt ${HEAT_LIMIT} Nhiệt thì mất 1 mạng và đặt Nhiệt về 0.`,
+  `Mỗi lá Nhiệt cộng 1 điểm nếu không được bảo vệ, rồi vào chồng bỏ. Đạt ${HEAT_LIMIT} Nhiệt thì mất 1 mạng và đặt Nhiệt về 0.`,
+  'Áo chống lửa chặn lần nhận Nhiệt kế tiếp và giữ qua các lượt. Nếu Găng bếp đang bật, Găng bếp chặn trước và giữ lại áo.',
   'Radar cho bạn xem riêng hai lá đầu và chọn bốc một. Lá còn lại giữ ở trên cùng.',
   'Mèo cuối cùng còn mạng thắng. Khi hết chồng úp, bốc vẫn gây 2 Nhiệt. Hết giờ online sẽ tự bốc lá trên cùng.',
 ];

@@ -1,4 +1,4 @@
-import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_HAND_SIZE, DRAW_RULES, DRAW_TOOLS, FUSE_CATS, FUSE_LIVES, HEAT_LIMIT, SPARKS, normalizeStoredHeat } from '../data/fuse-cats.ts';
+import { BLANK_CARD, BLANK_COMBO_SIZE, CANCEL_CARD, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_HAND_SIZE, DRAW_RULES, DRAW_TOOLS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, HEAT_LIMIT, SPARKS, normalizeStoredHeat } from '../data/fuse-cats.ts';
 import { baseView, createBase, finishRound, livingSeats, logEvent, nextPlayer, random, shuffle } from './core.ts';
 import type { ActionResult, Card, EngineAdapter, GameAction, GameOptions, GameState, KitchenEffect } from './types.ts';
 import { validateTurn } from './variant-shared.ts';
@@ -17,7 +17,7 @@ function create(options: GameOptions): GameState {
   const state = createBase({ ...options, custom: {} }, copies(DRAW_HAND_CARDS), FUSE_CATS, DRAW_HAND_SIZE);
   state.kitchen = {
     rules: 2, heat: Array<number>(count).fill(0), lives: Array<number>(count).fill(FUSE_LIVES),
-    skipping: Array<boolean>(count).fill(false), usedTool: false, guard: false, radar: false,
+    skipping: Array<boolean>(count).fill(false), coats: Array<boolean>(count).fill(false), usedTool: false, guard: false, radar: false,
   };
   state.discard.push(state.deck.pop()!);
   state.deck = shuffle(state, [...state.deck, ...copies(SPARKS)]);
@@ -64,12 +64,13 @@ export function endKitchenTurn(state: GameState): void {
 function applyTool(state: GameState, effect: KitchenEffect): void {
   const kitchen = state.kitchen!;
   const { actor, target, kind } = effect;
-  const other = nextPlayer(state, actor);
   delete kitchen.effect;
   switch (kind) {
     case 'cooler': kitchen.heat[actor] = Math.max(0, kitchen.heat[actor] - 2); break;
     case 'mitt': kitchen.guard = true; break;
-    case 'swap-heat': [kitchen.heat[actor], kitchen.heat[other]] = [kitchen.heat[other], kitchen.heat[actor]]; break;
+    case FIRE_COAT.kind:
+      (kitchen.coats ??= Array<boolean>(state.players.length).fill(false))[actor] = true;
+      break;
     case 'radar': kitchen.radar = true; break;
     case 'skip-self': endKitchenTurn(state); break;
     case 'skip-opponent':
@@ -103,6 +104,7 @@ function queueTool(state: GameState, action: Extract<GameAction, { type: 'play' 
   const tool = DRAW_TOOLS.find(candidate => candidate.kind === card?.face.kind);
   if (kitchen.usedTool) return 'Mỗi lượt chỉ được dùng một lá chức năng.';
   if (!tool) return 'Hãy chọn một lá chức năng hợp lệ trên tay.';
+  if (tool.kind === FIRE_COAT.kind && kitchen.coats?.[player]) return 'Bạn đang mặc Áo chống lửa.';
   if (tool.kind === 'radar' && state.deck.length < 2) return 'Radar cần ít nhất hai lá trong chồng úp.';
   if (tool.kind === 'skip-opponent' ? target === undefined || !opponents(state, player).includes(target) : target !== undefined) {
     return 'Mục tiêu của lá này không hợp lệ.';
@@ -150,9 +152,13 @@ function applyHeat(state: GameState, seat: number, card?: Card): void {
   const kitchen = state.kitchen!;
   const actor = state.players[seat];
   const heat = card ? 1 : 2;
-  const blocked = kitchen.guard ? heat : 0;
+  const coat = !kitchen.guard && kitchen.coats?.[seat];
+  const blocked = kitchen.guard || coat ? heat : 0;
   logEvent(state, 'kitchen-spark', card ? `${actor.name} lật một lá Nhiệt (+1).` : `${actor.name} gặp sức nóng cuối chồng (+2).`, seat, card?.face, heat);
-  if (blocked) logEvent(state, 'fuse-block', `Găng bếp của ${actor.name} chặn ${blocked} Nhiệt.`, seat, undefined, blocked);
+  if (coat) {
+    kitchen.coats![seat] = false;
+    logEvent(state, 'fuse-block', `Áo chống lửa của ${actor.name} đã chặn ${blocked} Nhiệt rồi hỏng.`, seat, undefined, blocked);
+  } else if (blocked) logEvent(state, 'fuse-block', `Găng bếp của ${actor.name} chặn ${blocked} Nhiệt.`, seat, undefined, blocked);
   kitchen.heat[seat] = normalizeStoredHeat(kitchen.heat[seat]) + heat - blocked;
   if (kitchen.heat[seat] < HEAT_LIMIT) return;
 
@@ -213,6 +219,7 @@ export const fuseDrawAdapter: EngineAdapter = {
     const effect = kitchen.effect;
     view.kitchen = {
       heat: kitchen.heat.map(normalizeStoredHeat), lives: [...kitchen.lives], usedTool: kitchen.usedTool, guard: kitchen.guard,
+      ...(kitchen.coats ? { coats: [...kitchen.coats] } : {}),
       ...(canAct && kitchen.radar ? { choices: state.deck.slice(-2).reverse().map(card => ({ ...card.face })) } : {}),
       ...(kitchen.skipping ? { skipping: [...kitchen.skipping], canRespond: canReact,
         comboTargets: blankCount(view.hand) >= BLANK_COMBO_SIZE ? availableTargets.filter(seat => state.players[seat].hand.length > 0) : [],
@@ -222,6 +229,7 @@ export const fuseDrawAdapter: EngineAdapter = {
     view.playableIds = view.hand.filter(card => {
       if (canReact) return card.face.kind === CANCEL_CARD.kind;
       return canAct && !kitchen.usedTool && DRAW_TOOLS.some(tool => tool.kind === card.face.kind) &&
+        (card.face.kind !== FIRE_COAT.kind || !kitchen.coats?.[player]) &&
         (card.face.kind !== 'radar' || state.deck.length >= 2);
     }).map(card => card.id);
     view.canDraw = canAct;

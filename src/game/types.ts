@@ -29,12 +29,14 @@ export interface KitchenStatus {
   heat: number[]; lives: number[]; usedTool: boolean; guard: boolean; radar: boolean;
   rules?: 2;
   skipping?: boolean[];
+  coats?: boolean[];
   effect?: KitchenEffect & { passed: number[] };
 }
 export interface PublicKitchenStatus {
   heat: number[]; lives: number[]; usedTool: boolean; guard: boolean;
   choices?: CardFace[];
   skipping?: boolean[];
+  coats?: boolean[];
   effect?: KitchenEffect;
   canRespond?: boolean;
   comboTargets?: number[];

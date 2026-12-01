@@ -58,6 +58,7 @@
 .kitchen-hot { background: linear-gradient(28deg,#ff7749,#fbc172) !important; box-shadow: 0 0 10px #ef71335e; }
 .kitchen-heat[data-hot=true] .kitchen-hot { animation: kitchen-glow 1s ease-in-out infinite alternate; }
 .kitchen-skip-seat { display:flex; align-items:center; gap:4px; color:#ffb7d5; }
+.kitchen-coat-seat { display:flex; align-items:center; gap:4px; color:#c2f3e7; }
 
 .kitchen-board { display:grid; gap:12px; margin-bottom:12px; }
 .kitchen-stage {
