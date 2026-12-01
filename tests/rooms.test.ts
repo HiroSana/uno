@@ -7,7 +7,7 @@ import type { D1Database, D1Result, D1Statement } from '../src/server/d1-store.t
 import type { ActionReceipt, RoomRecord, RoomSnapshot, RoomStore } from '../src/server/types.ts';
 import type { CardFace, GameAction, GameState, PlayerView } from '../src/game/types.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
-import { FUSE_CATS } from '../src/data/fuse-cats.ts';
+import { FUSE_CATS, REACTION_MS } from '../src/data/fuse-cats.ts';
 import { GUILD_ID } from '../src/data/gem-guild.ts';
 import { guildSeat } from '../src/game/gem-guild.ts';
 import { createWorker } from '../src/server/worker.ts';
@@ -200,6 +200,7 @@ test('Mèo Châm Ngòi starts in a four-seat room, syncs heat and resolves hidde
     const started=await start(s);
     assert.deepEqual(started.view!.kitchen!.heat,[0,0,0,0]);
     assert.equal(started.view!.players.length,4);
+    assert.ok(started.view!.players.every(player=>player.count===5));
     const actor=started.view!.current;
     const original=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!.view!;
     const action={type:'draw'};
@@ -210,8 +211,9 @@ test('Mèo Châm Ngòi starts in a four-seat room, syncs heat and resolves hidde
     const next=after.current;
     const privateView=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[next])).data.room!;
     assertPrivate(privateView,s.tokens);
-    assert.deepEqual(privateView.view!.kitchen,after.kitchen);
-    assert.equal(privateView.view!.hand.length,3);
+    assert.deepEqual(privateView.view!.kitchen!.heat,after.kitchen!.heat);
+    assert.deepEqual(privateView.view!.kitchen!.lives,after.kitchen!.lives);
+    assert.equal(privateView.view!.hand.length,5);
     time+=20_000;
     await pollAll(s);
     time+=20_000;
@@ -243,7 +245,10 @@ test('Only the active radar player receives two faces and can draw the second ca
     assert.equal((await send(actor,game.revision,{type:'second-draw'})).status,422);
     const scan=await send(actor,game.revision,{type:'play',cardId:radar.id});
     assert.equal(scan.status,200);
-    const scanned=scan.data.room!.view!;
+    assert.equal(scan.data.room!.view!.kitchen!.choices,undefined);
+    const allowed=await send(other,scan.data.room!.view!.revision,{type:'allow-tool'});
+    assert.equal(allowed.status,200);
+    const scanned=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[actor])).data.room!.view!;
     assert.equal(scanned.kitchen!.choices?.length,2);
     const observer=(await s.call(`/${s.code}`,'GET',undefined,s.tokens[other])).data.room!;
     assert.equal(observer.view!.kitchen!.choices,undefined);
@@ -253,6 +258,67 @@ test('Only the active radar player receives two faces and can draw the second ca
     assert.equal(result.data.room!.view!.deckCount,scanned.deckCount-1);
     assert.equal(result.data.room!.view!.current,other);
   }finally{s.sqlite.close();}
+});
+
+test('A room holds tool effects until a legal counter or the reaction deadline',async()=>{
+  for(const cancelled of [true,false]){
+    let time=100_000;
+    const s=await setup(FUSE_CATS,3,undefined,()=>time);
+    try{
+      await start(s);
+      const room=(await s.store.get(s.code))!;
+      const game=room.game!;
+      const actor=game.current, responder=(actor+1)%3, other=(actor+2)%3;
+      const equip=(seat:number,kind:string)=>{
+        const hand=game.players[seat].hand;
+        const found=hand.find(card=>card.face.kind===kind);
+        if(found)return found.id;
+        const index=game.deck.findIndex(card=>card.face.kind===kind);
+        assert.ok(index>=0);
+        const [card]=game.deck.splice(index,1);
+        game.deck.unshift(hand.pop()!);
+        hand.push(card);
+        return card.id;
+      };
+      const shuffle=equip(actor,'shuffle-draw'), counter=equip(responder,'cancel-tool');
+      const originalOrder=game.deck.map(card=>card.id);
+      assert.equal(await s.store.compareAndSwap(room.version,{...room,version:room.version+1}),true);
+      const path=`/${s.code}`;
+      const send=(seat:number,revision:number,action:Record<string,unknown>)=>s.call(`${path}/action`,'POST',{actionId:actionId(),expectedRevision:revision,action},s.tokens[seat]);
+      const poll=(seat:number)=>s.call(path,'GET',undefined,s.tokens[seat]);
+      const queued=await send(actor,game.revision,{type:'play',cardId:shuffle});
+      assert.equal(queued.status,200);
+      const deadline=time+REACTION_MS;
+      assert.equal(queued.data.room!.turnDeadline,deadline);
+      const privateView=(await poll(responder)).data.room!;
+      assert.ok(privateView.view!.playableIds.includes(counter));
+      assert.ok(!JSON.stringify((await poll(other)).data.room).includes(counter));
+      assert.equal((await send(actor,privateView.view!.revision,{type:'draw'})).status,422);
+      time=deadline-1;
+      const allowed=await send(other,privateView.view!.revision,{type:'allow-tool'});
+      assert.equal(allowed.status,200);
+      assert.equal(allowed.data.room!.turnDeadline,deadline);
+      const pending=allowed.data.room!.view!;
+      assert.equal(pending.kitchen!.effect!.kind,'shuffle-draw');
+      assert.deepEqual((await s.store.get(s.code))!.game!.deck.map(card=>card.id),originalOrder);
+      if(cancelled){
+        const countered=await send(responder,privateView.view!.revision,{type:'play',cardId:counter});
+        assert.equal(countered.status,200);
+        assert.equal(countered.data.room!.view!.kitchen!.effect,undefined);
+        assert.equal(countered.data.room!.view!.logs.at(-1)?.kind,'kitchen-cancel');
+        assert.deepEqual((await s.store.get(s.code))!.game!.deck.map(card=>card.id),originalOrder);
+      }else{
+        time=deadline;
+        const late=await send(responder,pending.revision,{type:'play',cardId:counter});
+        assert.equal(late.data.code,'STALE_REVISION');
+        assert.ok(late.data.room!.view!.hand.some(card=>card.id===counter));
+        assert.equal(late.data.room!.view!.kitchen!.effect,undefined);
+        assert.equal(late.data.room!.view!.current,actor);
+        assert.equal(late.data.room!.turnDeadline,deadline+40_000);
+        assert.notDeepEqual((await s.store.get(s.code))!.game!.deck.map(card=>card.id),originalOrder);
+      }
+    }finally{s.sqlite.close();}
+  }
 });
 
 for(const mode of ['classic','no-mercy'])test(`${mode}: a timed-out penalty target receives the stack before the turn moves`, async () => {

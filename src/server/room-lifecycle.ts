@@ -2,6 +2,7 @@ import { applyAction, getPlayerView } from '../game/index.ts';
 import { finishRound, livingSeats, logEvent, nextPlayer } from '../game/core.ts';
 import { clearWindows, setWindows, windows } from '../game/variant-shared.ts';
 import { FUSE_CATS } from '../data/fuse-cats.ts';
+import { endKitchenTurn, settleKitchenEffect } from '../game/fuse-draw.ts';
 import { forfeitGuildSeats, guildSeat, skipGuildTurn } from '../game/gem-guild.ts';
 import type { GuildState } from '../game/gem-guild.ts';
 import type { GameAction, GameState } from '../game/types.ts';
@@ -48,7 +49,7 @@ function skipTimedTurn(game:GameState, announce=true):GameState {
   // Resolve an already-imposed penalty or required color choice before advancing.
   const resolved=action?applyAction(game,action):undefined;
   if(resolved&&!resolved.error)game=resolved.state;
-  if(game.phase!=='round-over'&&game.phase!=='stalled'&&game.current===player){
+  if(game.phase!=='round-over'&&game.phase!=='stalled'&&game.current===player&&!(game.kitchen&&resolved&&!resolved.error)){
     game.revision++;
     game.stats.turns++;
     game.current=nextPlayer(game);
@@ -96,7 +97,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     player.eliminated=true;
     player.forfeited=true;
     if(game.fuse)game.fuse.lives[seat]=0;
-    if(game.kitchen){game.kitchen.lives[seat]=0;game.kitchen.heat[seat]=0;}
+    if(game.kitchen){game.kitchen.lives[seat]=0;game.kitchen.heat[seat]=0;if(game.kitchen.skipping)game.kitchen.skipping[seat]=false;}
     player.unoDeclared=false;
     if(game.privateReveal?.viewer===seat)game.privateReveal=null;
   }
@@ -105,9 +106,14 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
     game.pending.returnTo=nextPlayer(game,game.pending.returnTo);
   }
   if(departedSeats.has(oldCurrent)){
-    if(livingSeats(game).length>2)game=skipTimedTurn(game,false);
-    eliminate(oldCurrent);
-    if(game.players[game.current].eliminated)game.current=nextPlayer(game);
+    if(game.kitchen?.effect){
+      eliminate(oldCurrent);
+      endKitchenTurn(game);
+    }else{
+      if(livingSeats(game).length>2)game=skipTimedTurn(game,false);
+      eliminate(oldCurrent);
+      if(game.players[game.current].eliminated)game.current=nextPlayer(game);
+    }
     room.turnDeadline=at+TURN_MS;
   }
   setWindows(game,windows(game).filter(window=>!departedSeats.has(window.player)));
@@ -120,6 +126,7 @@ function kickMembers(room:RoomRecord, members:RoomMember[], at:number):void {
   }
   const alive=livingSeats(game);
   if(alive.length===1&&game.phase!=='round-over'){
+    if(game.kitchen)delete game.kitchen.effect;
     finishRound(game,alive[0],()=>0);
     game.logs.at(-1)!.text=`${game.players[alive[0]].name} thắng vì là người cuối cùng còn trên bàn.`;
   }
@@ -159,6 +166,7 @@ export function advanceRoom(room:RoomRecord, now:number, heartbeatToken?:string)
     }
     if(next.status==='playing'&&next.turnDeadline!==undefined&&next.turnDeadline<=event){
       if(next.guild)storeGuild(next,skipGuildTurn(next.guild));
+      else if(next.game?.kitchen?.effect)storeGame(next,settleKitchenEffect(next.game));
       else if(next.game)storeGame(next,skipTimedTurn(next.game));
       if(next.status==='playing')next.turnDeadline=event+TURN_MS;
     }

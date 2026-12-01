@@ -1,5 +1,6 @@
 import type { Card, Color, Difficulty, GameAction, PlayerView } from './types.ts';
 import { hashSeed } from './core.ts';
+import { CANCEL_CARD, SPARKS } from '../data/fuse-cats.ts';
 
 /** Deterministic strategy noise from information this seat may know. Never accepts GameState. */
 function noise(view: PlayerView, salt: string): number {
@@ -92,18 +93,33 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
   if (view.kitchen) {
-    if (!view.canDraw) return null;
-    const { heat, choices } = view.kitchen;
-    if (choices) {
-      const heatOf = (kind: string) => SPARKS.find(spark => spark.kind === kind)?.heat ?? 0;
-      return { type: heatOf(choices[1].kind) < heatOf(choices[0].kind) ? 'second-draw' : 'draw', player };
-    }
+    const { heat, choices, effect, canRespond, comboTargets, skipTargets, skipping } = view.kitchen;
     const tools = view.hand.filter(card => view.playableIds.includes(card.id));
-    const useful = ['radar', ...(heat[player] > heat[nextSeat(view)] ? ['swap-heat'] : []), ...(heat[player] > 0 ? ['cooler'] : []), 'mitt'];
+    if (effect) {
+      if (!canRespond) return null;
+      const counter = tools.find(card => card.face.kind === CANCEL_CARD.kind);
+      const threatening = effect.target === player || effect.kind === 'radar' || effect.kind === 'skip-self' ||
+        (effect.kind === 'swap-heat' && nextSeat(view, effect.actor) === player && heat[effect.actor] > heat[player]);
+      return counter && threatening ? { type: 'play', player, cardId: counter.id } : { type: 'allow-tool', player };
+    }
+    if (!view.canDraw) return null;
+    if (choices) {
+      const danger = (kind: string) => SPARKS.some(spark => spark.kind === kind);
+      return { type: danger(choices[0].kind) && !danger(choices[1].kind) ? 'second-draw' : 'draw', player };
+    }
+    if (comboTargets?.length) {
+      const target = comboTargets.reduce((best, seat) => view.players[seat].count > view.players[best].count ? seat : best);
+      return { type: 'blank-combo', player, target };
+    }
+    const next = nextSeat(view);
+    const useful = [...(heat[player] === 2 ? ['skip-self'] : []), 'radar',
+      ...(heat[player] > heat[next] ? ['swap-heat'] : []), ...(heat[player] > 0 ? ['cooler'] : []), 'mitt'];
     for (const kind of useful) {
       const tool = tools.find(card => card.face.kind === kind);
       if (tool) return { type: 'play', player, cardId: tool.id };
     }
+    const skip = tools.find(card => card.face.kind === 'skip-opponent');
+    if (skip && skipTargets?.includes(next) && !skipping?.[next]) return { type: 'play', player, cardId: skip.id, target: next };
     return { type: 'draw', player };
   }
   if (view.fuse) {
@@ -153,4 +169,3 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
   if (view.canAccept) return { type: 'accept', player };
   return null;
 }
-import { SPARKS } from '../data/fuse-cats.ts';

@@ -1,5 +1,6 @@
 import type { Card, CardFace, Color, GameLog, GameMode, GameOptions, GameState, PlayerView } from './types.ts';
-import { DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, HEAT_LIMIT, SPARKS, SPARK_COPIES, TOOL_COPIES } from '../data/fuse-cats.ts';
+import { DRAW_CARDS, DRAW_COPIES, DRAW_HAND_CARDS, DRAW_TOOLS, FUSE_CATS, FUSE_COPIES, FUSE_LIVES, FUSE_MAX, FUSE_TOOLS, HEAT_LIMIT, LEGACY_DRAW_TOOLS, SPARKS } from '../data/fuse-cats.ts';
+import type { KitchenStatus } from './types.ts';
 
 export const CLASSIC_COLORS: Color[] = ['red', 'yellow', 'green', 'blue'];
 export const DARK_COLORS: Color[] = ['pink', 'teal', 'orange', 'purple'];
@@ -186,7 +187,15 @@ export function deserializeGame(text: string): GameState {
     if (kitchen && (!Array.isArray(kitchen.heat) || kitchen.heat.length !== s.players.length || kitchen.heat.some(heat => !integer(heat) || heat >= HEAT_LIMIT) ||
       typeof kitchen.usedTool !== 'boolean' || typeof kitchen.guard !== 'boolean' || typeof kitchen.radar !== 'boolean' ||
       ((kitchen.guard || kitchen.radar) && !kitchen.usedTool) || (kitchen.radar && (kitchen.guard || s.deck.length < 2)) ||
-      s.players.some(player => player.hand.some(card => !DRAW_TOOLS.some(tool => tool.kind === card.face.kind))))) throw new Error('Dữ liệu bếp mèo không hợp lệ.');
+      s.players.some(player => player.hand.some(card => !DRAW_HAND_CARDS.some(tool => tool.kind === card.face.kind))))) throw new Error('Dữ liệu bếp mèo không hợp lệ.');
+    if (kitchen?.rules === 2) {
+      if (!Array.isArray(kitchen.skipping) || kitchen.skipping.length !== s.players.length || kitchen.skipping.some(value => typeof value !== 'boolean')) throw new Error('Dữ liệu mất lượt bị lỗi.');
+      const effect = kitchen.effect;
+      if (effect !== undefined && (!effect || s.phase !== 'turn' || !kitchen.usedTool || kitchen.guard || kitchen.radar || effect.actor !== s.current || s.players[effect.actor].eliminated ||
+        !DRAW_TOOLS.some(tool => tool.kind === effect.kind) || s.discard.at(-1)?.face.kind !== effect.kind || !integer(effect.openedAt) || effect.openedAt > s.revision ||
+        (effect.kind === 'skip-opponent' ? !seat(effect.target) || effect.target === effect.actor : effect.target !== undefined) || (effect.kind === 'radar' && s.deck.length < 2) ||
+        !Array.isArray(effect.passed) || new Set(effect.passed).size !== effect.passed.length || effect.passed.some(player => !seat(player) || player === effect.actor))) throw new Error('Lá chờ phản ứng không hợp lệ.');
+    } else if (kitchen && (kitchen.rules !== undefined || kitchen.skipping !== undefined || kitchen.effect !== undefined)) throw new Error('Phiên bản bếp mèo không hợp lệ.');
   } else if (s.fuse !== undefined || s.kitchen !== undefined) throw new Error('Dữ liệu bếp không thuộc chế độ này.');
   if (s.mode !== 'flip' && s.side !== 'light') throw new Error('Mặt bài không hợp lệ.');
   if (!(s.mode === 'flip' && s.side === 'dark' ? DARK_COLORS : CLASSIC_COLORS).includes(s.activeColor)) throw new Error('Màu hiện tại không hợp lệ.');
@@ -218,11 +227,11 @@ export function deserializeGame(text: string): GameState {
   const validWindow = (w: { player: number; openedAt: number }) => w && seat(w.player) && integer(w.openedAt) && w.openedAt <= s.revision;
   if ((s.unoWindow !== null && !validWindow(s.unoWindow)) || (s.unoWindows !== undefined && (!Array.isArray(s.unoWindows) || !s.unoWindows.every(validWindow)))) throw new Error('Cửa sổ UNO bị lỗi.');
   if (s.privateReveal !== null && (!s.privateReveal || !seat(s.privateReveal.viewer) || !seat(s.privateReveal.player) || typeof s.privateReveal.guilty !== 'boolean' || !integer(s.privateReveal.revision) || !Array.isArray(s.privateReveal.cards) || !s.privateReveal.cards.every(validFace))) throw new Error('Dữ liệu xem bài bị lỗi.');
-  validateDeckDistribution(s.mode, cards, !!s.kitchen);
+  validateDeckDistribution(s.mode, cards, s.kitchen);
   return s;
 }
 /** Verifies marginal distributions. Flip's web pairing is deliberately seed-specific. */
-function validateDeckDistribution(mode: GameMode, cards: Card[], kitchen: boolean): void {
+function validateDeckDistribution(mode: GameMode, cards: Card[], kitchen?: KitchenStatus): void {
   const counts = (faces: CardFace[]) => {
     const map = new Map<string, number>();
     for (const face of faces) { const key = `${face.color}:${face.kind}:${face.value ?? ''}:${face.altColor ?? ''}:${face.powerFlip ? 1 : 0}`; map.set(key, (map.get(key) ?? 0) + 1); }
@@ -256,8 +265,12 @@ function validateDeckDistribution(mode: GameMode, cards: Card[], kitchen: boolea
     });
     for (const kind of ['flex-target2', 'flex-wild4', 'flex-all2', 'wild-flip']) add(expected, { color: 'wild', kind }, 4);
   } else if (mode === FUSE_CATS) {
-    for (const { kind, color } of kitchen ? DRAW_TOOLS : FUSE_TOOLS) add(expected, { kind, color }, kitchen ? TOOL_COPIES : FUSE_COPIES);
-    if (kitchen) for (const { kind, color } of SPARKS) add(expected, { kind, color }, SPARK_COPIES);
+    if (kitchen?.rules === 2) {
+      for (const { kind, color } of DRAW_CARDS) add(expected, { kind, color }, DRAW_COPIES[kind]);
+    } else if (kitchen) {
+      for (const { kind, color } of LEGACY_DRAW_TOOLS) add(expected, { kind, color }, 8);
+      for (const { kind, color } of SPARKS) add(expected, { kind, color }, 7);
+    } else for (const { kind, color } of FUSE_TOOLS) add(expected, { kind, color }, FUSE_COPIES);
   } else if (mode === 'flip') {
     for (const [side, palette] of [[expected, CLASSIC_COLORS], [dark, DARK_COLORS]] as [CardFace[], Color[]][]) {
       const isDark = side === dark;

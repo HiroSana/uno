@@ -25,6 +25,13 @@ export class LocalSession {
     this.state=result.state;this.save();return undefined;
   }
   bot():{acted:boolean;error?:string} {
+    if(this.state.kitchen?.effect){
+      for(let player=1;player<this.state.players.length;player++){
+        const action=chooseBotAction(getPlayerView(this.state,player),this.config.difficulty);
+        if(action)return {acted:true,error:this.act(action)};
+      }
+      return {acted:false};
+    }
     // UNO declarations/catches are reactions, including when Skip keeps the human's turn.
     for(let player=1;player<this.state.players.length;player++){
       const ownView=getPlayerView(this.state,player);

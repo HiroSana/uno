@@ -1,3 +1,5 @@
+import type { DrawToolKind } from '../data/fuse-cats.ts';
+
 /** Engine protocol. Full GameState belongs to the authority; UIs and bots receive PlayerView only. */
 export type Color = 'red' | 'yellow' | 'green' | 'blue' | 'pink' | 'teal' | 'orange' | 'purple';
 export type CardColor = Color | 'wild';
@@ -22,10 +24,21 @@ export interface PendingEffect {
 export type Phase = 'turn' | 'drawn' | 'choose-color' | 'choose-target' | 'challenge' | 'round-over' | 'stalled';
 export interface GameStats { turns: number; played: number[]; drawn: number[]; challenges: number[]; catches: number[]; reshuffles: number; }
 export interface FuseStatus { length: number; lives: number[]; usedTool: boolean; shield: boolean; }
-export interface KitchenStatus { heat: number[]; lives: number[]; usedTool: boolean; guard: boolean; radar: boolean; }
+export interface KitchenEffect { kind: DrawToolKind; actor: number; target?: number; openedAt: number; }
+export interface KitchenStatus {
+  heat: number[]; lives: number[]; usedTool: boolean; guard: boolean; radar: boolean;
+  rules?: 2;
+  skipping?: boolean[];
+  effect?: KitchenEffect & { passed: number[] };
+}
 export interface PublicKitchenStatus {
   heat: number[]; lives: number[]; usedTool: boolean; guard: boolean;
   choices?: CardFace[];
+  skipping?: boolean[];
+  effect?: KitchenEffect;
+  canRespond?: boolean;
+  comboTargets?: number[];
+  skipTargets?: number[];
 }
 export interface GameState {
   version: 1; mode: GameMode; seed: string; rng: number; revision: number;
@@ -48,6 +61,8 @@ export type GameAction =
   | { type: 'draw'; player: number }
   | { type: 'risk-draw'; player: number }
   | { type: 'second-draw'; player: number }
+  | { type: 'blank-combo'; player: number; target: number }
+  | { type: 'allow-tool'; player: number }
   | { type: 'pass'; player: number }
   | { type: 'choose-color'; player: number; color: Color }
   | { type: 'choose-target'; player: number; target: number; uno?: boolean }

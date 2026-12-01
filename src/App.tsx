@@ -20,7 +20,7 @@ import { FuseDrawTable } from './ui/FuseDrawTable.tsx';
 import { GemGuild } from './ui/GemGuild.tsx';
 import { GUILD_ID, GUILD_TITLE } from './data/gem-guild.ts';
 import { guildSeat } from './game/gem-guild.ts';
-import { FUSE_CATS, FUSE_TITLE } from './data/fuse-cats.ts';
+import { FUSE_CATS, FUSE_TITLE, REACTION_MS } from './data/fuse-cats.ts';
 import { PRESETS, PRESET_TIPS, getPreset } from './data/presets.ts';
 import { catalog } from './data/catalog.ts';
 import { LocalSession, readSave } from './game/session.ts';
@@ -116,6 +116,7 @@ export default function App(){
   const goal=isOnline?0:session.current?.config.goal||0;
   const completed=!!view&&(view.phase==='round-over'||view.phase==='stalled');
   const reveal=!!view?.challengeReveal&&!revealDismissed;
+  const localReaction=view?.kitchen?.canRespond?view.kitchen.effect?.openedAt:undefined;
 
   useEffect(()=>{if(new URLSearchParams(location.search).get('room'))setModal('online');},[]);
   useEffect(()=>{
@@ -193,6 +194,19 @@ export default function App(){
     },preferences.reducedMotion?650:1050);
     return()=>clearTimeout(timer);
   },[view?.revision,screen,modal,selected,reveal,preferences.reducedMotion,isOnline]);
+  useEffect(()=>{
+    const local=session.current;
+    if(screen!=='game'||isOnline||localReaction===undefined||!local)return;
+    const timer=setTimeout(()=>{
+      if(session.current!==local)return;
+      const current=local.view();
+      if(current.kitchen?.effect?.openedAt===localReaction&&current.kitchen.canRespond){
+        local.act({type:'allow-tool',player:current.me});
+        refresh();
+      }
+    },REACTION_MS);
+    return()=>clearTimeout(timer);
+  },[screen,isOnline,localReaction]);
   useEffect(()=>{
     if(screen!=='game'||!view||modal||selected||completed||reveal)return;
     const key=(e:KeyboardEvent)=>{

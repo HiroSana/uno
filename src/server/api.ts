@@ -3,6 +3,7 @@ import type { Color, GameAction, GameMode } from '../game/types.ts';
 import { applyGuildAction, createGuild, guildRoomView, guildSeat } from '../game/gem-guild.ts';
 import type { GuildAction } from '../game/gem-guild.ts';
 import { GEM_IDS, GUILD_ID } from '../data/gem-guild.ts';
+import { CANCEL_CARD, FUSE_CATS, REACTION_MS } from '../data/fuse-cats.ts';
 import type { Gem } from '../data/gem-guild.ts';
 import type { ActionReceipt, RoomMember, RoomMode, RoomRecord, RoomSnapshot, RoomStore } from './types.ts';
 import { advanceRoom, ROOM_IDLE_MS, storeGuild, TURN_MS } from './room-lifecycle.ts';
@@ -124,7 +125,7 @@ function gameAction(value: unknown, player: number): GameAction {
   const allowed: Record<string, string[]> = {
     play: ['cardId', 'color', 'target', 'uno', 'flex'], draw: [], 'risk-draw': [], 'second-draw': [], pass: [],
     'choose-color': ['color'], 'choose-target': ['target', 'uno'],
-    challenge: [], accept: [], uno: [], catch: ['target'],
+    challenge: [], accept: [], uno: [], catch: ['target'], 'blank-combo': ['target'], 'allow-tool': [],
   };
   if (!Object.hasOwn(allowed, type)) fail(400, 'INVALID_ACTION', 'Hành động không được hỗ trợ.');
   if (Object.keys(raw).some(key => key !== 'type' && !allowed[type].includes(key))) fail(400, 'INVALID_ACTION_FIELD', 'Hành động có trường không được hỗ trợ.');
@@ -133,7 +134,7 @@ function gameAction(value: unknown, player: number): GameAction {
   for (const key of ['uno', 'flex']) if (key in raw && typeof raw[key] !== 'boolean') fail(400, 'INVALID_ACTION_FIELD', `${key} cần là true hoặc false.`);
   if (type === 'play' && (typeof raw.cardId !== 'string' || !raw.cardId || raw.cardId.length > 80)) fail(400, 'INVALID_CARD', 'Mã lá bài không hợp lệ.');
   if (type === 'choose-color' && !raw.color) fail(400, 'INVALID_COLOR', 'Hãy chọn một màu.');
-  if (['choose-target', 'catch'].includes(type) && raw.target === undefined) fail(400, 'INVALID_TARGET', 'Hãy chọn người chơi mục tiêu.');
+  if (['choose-target', 'catch', 'blank-combo'].includes(type) && raw.target === undefined) fail(400, 'INVALID_TARGET', 'Hãy chọn người chơi mục tiêu.');
   // raw is fully whitelisted above. Keep property order deterministic for receipt fingerprints.
   const clean: Record<string, unknown> = { type, player };
   for (const key of allowed[type]) if (raw[key] !== undefined) clean[key] = raw[key];
@@ -230,7 +231,10 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
       if (route === 'action') {
         if (!Number.isSafeInteger(body.expectedRevision) || (body.expectedRevision as number) < 0) fail(400, 'INVALID_REVISION', 'Hãy gửi expectedRevision của góc nhìn hiện tại.');
         if(room.mode===GUILD_ID)guildMove=guildAction(body.action);
-        else action = gameAction(body.action, member.seat);
+        else {
+          action = gameAction(body.action, member.seat);
+          if (room.mode !== FUSE_CATS && (action.type === 'blank-combo' || action.type === 'allow-tool')) fail(400, 'INVALID_ACTION', 'Hành động chỉ dùng trong Mèo Châm Ngòi.');
+        }
         fingerprintInput = [route, body.expectedRevision, guildMove??action];
       } else if (route === 'ready') {
         if (typeof body.ready !== 'boolean') fail(400, 'INVALID_READY', 'Trạng thái sẵn sàng cần là true hoặc false.');
@@ -272,15 +276,23 @@ export function createApiHandler(store: RoomStore, options: ApiOptions = {}): (r
         if(next.status==='playing')next.turnDeadline=time+TURN_MS;
       } else if (route === 'action') {
         if (room.status !== 'playing' || !room.game) fail(409, 'GAME_NOT_PLAYING', 'Phòng hiện không có ván đang chơi.', snapshot(room, member));
-        if (body.expectedRevision !== room.game.revision) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member, now()));
-        const result = applyAction(room.game, action!);
+        const move = action!;
+        const effect = room.game.kitchen?.effect;
+        const expected = body.expectedRevision as number;
+        // A response stays attached to the same effect while other seats pass.
+        const sameReaction = effect && expected >= effect.openedAt && expected < room.game.revision &&
+          (move.type === 'allow-tool' || (move.type === 'play' && room.game.players[member.seat].hand.some(card => card.id === move.cardId && card.face.kind === CANCEL_CARD.kind)));
+        if (expected !== room.game.revision && !sameReaction) fail(409, 'STALE_REVISION', 'Bàn đã thay đổi. Đã cập nhật góc nhìn; hãy chọn lại thao tác.', snapshot(room, member, now()));
+        const result = applyAction(room.game, move);
         if (result.error) fail(422, 'ILLEGAL_ACTION', result.error, snapshot(room, member));
         next.game = result.state;
         next.lastGameRevision = result.state.revision;
         if (['round-over', 'stalled'].includes(result.state.phase)){
           next.status = 'finished';
           delete next.turnDeadline;
-        }else if(result.state.current!==room.game.current||(member.seat===room.game.current&&action!.type!=='uno'&&action!.type!=='catch')){
+        }else if(result.state.kitchen?.effect){
+          if(!room.game.kitchen?.effect)next.turnDeadline=time+REACTION_MS;
+        }else if(room.game.kitchen?.effect||result.state.current!==room.game.current||(member.seat===room.game.current&&action!.type!=='uno'&&action!.type!=='catch')){
           next.turnDeadline=time+TURN_MS;
         }
       } else if (route === 'rematch') {
