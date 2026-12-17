@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, ORIGINAL_DRAW_COPIES, SPARKS } from '../src/data/fuse-cats.ts';
+import { DRAW_CARD_COUNT, DRAW_COPIES, DRAW_HAND_CARDS, FIRE_COAT, FUSE_CATS, FUSE_LIVES, FUSE_MAX, FUSE_RESET, HEAT_LIMIT, ORIGINAL_DRAW_COPIES, PREVIOUS_DRAW_COPIES, SPARKS } from '../src/data/fuse-cats.ts';
 import { chooseBotAction } from '../src/game/bot.ts';
 import { assertConservation, deserializeGame, serializeGame } from '../src/game/core.ts';
 import { applyAction, createGame as createCurrentGame, getPlayerView } from '../src/game/index.ts';
@@ -415,20 +415,104 @@ test('Salvage skips heat and its own card, while the drawer takes the nearest sa
   assert.equal(getPlayerView(stocked,1).logs.at(-1)?.card,undefined);
 });
 
-test('Existing 110-card saves still open after expanding the new-game deck', () => {
-  const state=createCurrentGame({mode:FUSE_CATS,seed:'previous-deck',players:3});
-  const fromPreviousDeck=(card:GameState['deck'][number])=>{
-    const copies=ORIGINAL_DRAW_COPIES[card.face.kind as keyof typeof ORIGINAL_DRAW_COPIES];
-    return Number(card.id.split('-').at(-1))<copies;
-  };
-  state.deck=state.deck.filter(fromPreviousDeck);
-  state.discard=state.discard.filter(fromPreviousDeck);
-  for(const player of state.players)player.hand=player.hand.filter(fromPreviousDeck);
-  if(!state.discard.length)state.discard.push(state.deck.pop()!);
-  state.kitchen!.rules=2;
-  delete state.kitchen!.pantryLocks;
-  assertConservation(state,110);
-  assert.deepEqual(deserializeGame(serializeGame(state)),state);
+test('Existing 110- and 145-card saves still open after expanding the new-game deck', () => {
+  for (const [rules,count,copies] of [[2,110,ORIGINAL_DRAW_COPIES],[3,145,PREVIOUS_DRAW_COPIES]] as const) {
+    const state=createCurrentGame({mode:FUSE_CATS,seed:'previous-deck',players:3});
+    const limits: Readonly<Record<string, number>> = copies;
+    const fromPreviousDeck=(card:GameState['deck'][number])=>Number(card.id.split('-').at(-1))<(limits[card.face.kind]??0);
+    state.deck=state.deck.filter(fromPreviousDeck);
+    state.discard=state.discard.filter(fromPreviousDeck);
+    for(const player of state.players)player.hand=player.hand.filter(fromPreviousDeck);
+    if(!state.discard.length)state.discard.push(state.deck.pop()!);
+    state.kitchen!.rules=rules;
+    if(rules===2)delete state.kitchen!.pantryLocks;
+    delete state.kitchen!.sealed;
+    assertConservation(state,count);
+    assert.deepEqual(deserializeGame(serializeGame(state)),state);
+  }
+});
+
+test('The heat gauge and pantry scope expose information only to their user', () => {
+  const gauge=createCurrentGame({mode:FUSE_CATS,seed:'gauge',players:3,dealer:2});
+  const gaugeId=giveTool(gauge,'heat-gauge');
+  moveToTop(gauge,'mitt');
+  gauge.deck.unshift(gauge.deck.pop()!);
+  moveToTop(gauge,'spark');
+  const armed=playAndAllow(gauge,gaugeId);
+  assert.equal(getPlayerView(armed,0).kitchen?.gaugeTopHeat,true);
+  assert.equal(getPlayerView(armed,1).kitchen?.gaugeTopHeat,undefined);
+  assert.deepEqual(deserializeGame(serializeGame(armed)),armed);
+  const drawn=kitchenTurn(armed,{type:'second-draw',player:0});
+  assert.equal(drawn.players[0].hand.at(-1)?.id,gauge.deck[0].id);
+  assert.equal(drawn.deck.at(-1)?.id,gauge.deck.at(-1)?.id);
+
+  const scope=createCurrentGame({mode:FUSE_CATS,seed:'scope',players:3,dealer:2});
+  const scopeId=giveTool(scope,'pantry-scope');
+  const counter=giveTool(scope,'cancel-tool',1);
+  const pending=kitchenTurn(scope,{type:'play',player:0,cardId:scopeId,target:2});
+  const cancelled=kitchenTurn(pending,{type:'play',player:1,cardId:counter});
+  assert.equal(cancelled.kitchen?.inspection,undefined);
+  assert.equal(cancelled.logs.at(-1)?.kind,'kitchen-cancel');
+  const inspected=playAndAllow(scope,scopeId,2);
+  const insight=getPlayerView(inspected,0).kitchen?.inspection;
+  assert.equal(insight?.target,2);
+  assert.equal(insight?.cards.length,3);
+  assert.ok(insight.cards.every(card=>scope.players[2].hand.some(entry=>entry.face.kind===card.kind)));
+  assert.equal(getPlayerView(inspected,1).kitchen?.inspection,undefined);
+  assert.equal(getPlayerView(inspected,2).kitchen?.inspection,undefined);
+  assert.equal(inspected.logs.at(-1)?.card,undefined);
+});
+
+test('The bell changes the next turn and the sealed pouch stops one attempted theft', () => {
+  const bell=createCurrentGame({mode:FUSE_CATS,seed:'bell',players:3,dealer:2});
+  const bellId=giveTool(bell,'shift-bell');
+  assert.ok(applyAction(bell,{type:'play',player:0,cardId:bellId,target:0}).error);
+  assert.ok(applyAction(bell,{type:'play',player:0,cardId:bellId,target:1}).error);
+  assert.deepEqual(getPlayerView(bell,0).kitchen?.toolTargets?.['shift-bell'],[2]);
+  const armed=playAndAllow(bell,bellId,2);
+  assert.equal(armed.current,0);
+  const ended=kitchenTurn(armed,{type:'draw',player:0});
+  assert.equal(ended.current,2);
+  assert.equal(ended.kitchen?.handoff,undefined);
+
+  const pouch=createCurrentGame({mode:FUSE_CATS,seed:'pouch',players:3,dealer:2});
+  const pouchId=giveTool(pouch,'sealed-pouch');
+  let state=playAndAllow(pouch,pouchId);
+  for (const player of [0,1,2,0]) {
+    moveToTop(state,'blank');
+    state=kitchenTurn(state,{type:'draw',player});
+  }
+  assert.equal(state.kitchen?.sealed?.[0],true);
+  const attacker=state.players[1].hand;
+  state.deck.unshift(...attacker.splice(0));
+  for(let i=0;i<3;i++){moveToTop(state,'blank');attacker.push(state.deck.pop()!);}
+  const protectedHand=structuredClone(state.players[0].hand);
+  const stopped=kitchenTurn(state,{type:'blank-combo',player:1,target:0});
+  assert.deepEqual(stopped.players[0].hand,protectedHand);
+  assert.equal(stopped.kitchen?.sealed?.[0],false);
+  assert.equal(stopped.players[1].hand.length,0);
+  assert.equal(stopped.logs.at(-1)?.kind,'kitchen-seal-block');
+});
+
+test('The spoon returns spent heat and the mold recovers exactly two physical blanks', () => {
+  const spoon=createCurrentGame({mode:FUSE_CATS,seed:'spoon',players:2,dealer:1});
+  const spoonId=giveTool(spoon,'ember-spoon');
+  assert.ok(applyAction(spoon,{type:'play',player:0,cardId:spoonId}).error);
+  moveToTop(spoon,'flare');
+  const returned=spoon.deck.pop()!;
+  spoon.discard.push(returned);
+  const mixed=playAndAllow(spoon,spoonId);
+  assert.ok(mixed.deck.some(card=>card.id===returned.id));
+  assert.equal(mixed.deck.at(-1)?.id,spoon.deck.at(-1)?.id);
+  assert.ok(!mixed.discard.some(card=>card.id===returned.id));
+
+  const mold=createCurrentGame({mode:FUSE_CATS,seed:'mold',players:2,dealer:1});
+  const moldId=giveTool(mold,'blank-mold');
+  for(let i=0;i<2;i++){moveToTop(mold,'blank');mold.discard.push(mold.deck.pop()!);}
+  const blankIds=mold.discard.slice(-2).map(card=>card.id);
+  const recovered=playAndAllow(mold,moldId);
+  assert.deepEqual(recovered.players[0].hand.slice(-2).map(card=>card.id),blankIds);
+  assert.ok(recovered.discard.every(card=>!blankIds.includes(card.id)));
 });
 
 test('Illustrated card matches finish with a sole winner and preserve the full deck', () => {

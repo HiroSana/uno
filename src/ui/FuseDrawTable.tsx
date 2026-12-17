@@ -131,6 +131,8 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
       {kitchen.skipping?.[seat]&&<small className="kitchen-skip-seat"><Icon name="clock" size={13}/> Mất lượt kế tiếp</small>}
       {kitchen.coats?.[seat]&&<small className="kitchen-coat-seat"><Icon name="shield" size={13}/> Áo chống lửa</small>}
       {kitchen.pantryLocks?.[seat]&&<small className="kitchen-lock-seat"><Icon name="close" size={13}/> Tủ bếp bị khóa</small>}
+      {kitchen.sealed?.[seat]&&<small className="kitchen-coat-seat"><Icon name="shield" size={13}/> Túi niêm phong</small>}
+      {kitchen.handoff===seat&&<small className="kitchen-coat-seat"><Icon name="clock" size={13}/> Được gọi vào ca</small>}
     </li>)}</ul>
 
     <div className="kitchen-board">
@@ -146,10 +148,21 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
         </div>:<div className="kitchen-piles">
           <div className="kitchen-pile">
             <span>Chồng úp · {view.deckCount}</span>
-            <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={kitchen.drawBottom?'Bốc từ đáy':view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
-            <small>{busy?'Đang lật…':kitchen.drawBottom?'Bốc từ đáy':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
+            <button className="kitchen-tap-card kitchen-deck" data-busy={busy} disabled={!enabled} aria-label={kitchen.gaugeTopHeat!==undefined?'Bốc lá trên':kitchen.drawBottom?'Bốc từ đáy':view.deckCount?'Bốc một lá':'Bốc khi chồng hết bài, nhận 2 nhiệt'} onClick={()=>onAction({type:'draw',player:view.me})}><IllustratedCard/></button>
+            <small>{busy?'Đang lật…':kitchen.gaugeTopHeat!==undefined?'Bốc lá trên':kitchen.drawBottom?'Bốc từ đáy':!view.deckCount?'+2 nhiệt khi bốc':mine?'Chạm để bốc':'Chờ đến lượt'}</small>
           </div>
           <Reveal view={view}/>
+        </div>}
+        {kitchen.gaugeTopHeat!==undefined&&<div className="kitchen-reaction kitchen-gauge">
+          <p role="status">{kitchen.gaugeTopHeat?'Lá trên cùng có Nhiệt.':'Lá trên cùng an toàn.'}</p>
+          <button className="button primary" disabled={!enabled} onClick={()=>onAction({type:'second-draw',player:view.me})}>Bốc lá đáy</button>
+        </div>}
+        {kitchen.inspection&&<div className="kitchen-inspection" aria-label={`Bài vừa soi của ${view.players[kitchen.inspection.target].name}`}>
+          <h2>{view.players[kitchen.inspection.target].name} · Bài vừa soi</h2>
+          <div>{kitchen.inspection.cards.map((face,index)=>{
+            const info=cardInfo(face.kind);
+            return <span key={index} role="img" aria-label={info?.name}><IllustratedCard kind={info?.kind}/></span>;
+          })}</div>
         </div>}
         {effect&&<div className="kitchen-reaction">
           <p role="status"><b>{view.players[effect.actor].name} đánh {cardInfo(effect.kind)?.name}</b>{effect.target!==undefined&&<> vào {view.players[effect.target].name}</>}{!room&&<> · {REACTION_MS/1000} giây để phản ứng</>}</p>
@@ -158,7 +171,7 @@ export function FuseDrawTable({view,room,connected,busy,animated,onAction,onHome
             <button className="button outline" disabled={!ready} onClick={()=>onAction({type:'allow-tool',player:view.me})}>Cho hiệu ứng chạy</button>
           </div>}
         </div>}
-        {notice&&['kitchen-combo','kitchen-skipped','kitchen-shuffle','kitchen-skip-marked','kitchen-heal','kitchen-lock','kitchen-swap-supplies'].includes(notice.kind)&&<p className="kitchen-action-note" role="status">{notice.text}</p>}
+        {notice&&['kitchen-combo','kitchen-skipped','kitchen-shuffle','kitchen-skip-marked','kitchen-heal','kitchen-lock','kitchen-swap-supplies','kitchen-seal-block','kitchen-ember-return','kitchen-blank-mold'].includes(notice.kind)&&<p className="kitchen-action-note" role="status">{notice.text}</p>}
         {live&&kitchen.guard&&<span className="kitchen-shield"><Icon name="shield" size={16}/> Găng bếp đã bật</span>}
         <CatMoment view={view} animated={animated}/>
       </section>

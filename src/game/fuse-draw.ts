@@ -17,8 +17,9 @@ function create(options: GameOptions): GameState {
   if (count > 4) throw new Error('Mèo Châm Ngòi hỗ trợ tối đa 4 người.');
   const state = createBase({ ...options, custom: {} }, copies(DRAW_HAND_CARDS), FUSE_CATS, DRAW_HAND_SIZE);
   state.kitchen = {
-    rules: 3, heat: Array<number>(count).fill(0), lives: Array<number>(count).fill(FUSE_LIVES),
+    rules: 4, heat: Array<number>(count).fill(0), lives: Array<number>(count).fill(FUSE_LIVES),
     skipping: Array<boolean>(count).fill(false), coats: Array<boolean>(count).fill(false), pantryLocks: Array<boolean>(count).fill(false),
+    sealed: Array<boolean>(count).fill(false),
     usedTool: false, guard: false, radar: false,
   };
   state.discard.push(state.deck.pop()!);
@@ -38,11 +39,17 @@ function lastCardIndex(cards: Card[], matches: (card: Card) => boolean): number 
 const salvageIndex = (state: GameState) => lastCardIndex(state.discard, card =>
   !heatKinds.has(card.face.kind) && card.face.kind !== BLANK_CARD.kind && card.face.kind !== 'salvage-box');
 const supplyIndex = (state: GameState) => lastCardIndex(state.deck, card => !heatKinds.has(card.face.kind));
+const emberIndex = (state: GameState) => lastCardIndex(state.discard, card => heatKinds.has(card.face.kind));
 
 function targetsFor(state: GameState, kind: DrawToolKind, player: number): number[] {
   const seats = opponents(state, player);
   if (kind === 'pantry-lock') return seats.filter(seat => !state.kitchen!.pantryLocks?.[seat]);
-  if (kind === 'swap-supplies') return seats.filter(seat => state.players[seat].hand.length > 0);
+  if (kind === 'swap-supplies' || kind === 'pantry-scope') return seats.filter(seat => state.players[seat].hand.length > 0);
+  if (kind === 'shift-bell') {
+    const available = seats.filter(seat => !state.kitchen!.skipping?.[seat]);
+    const next = available.find(seat => seat > player) ?? available[0];
+    return available.filter(seat => seat !== next);
+  }
   return seats;
 }
 
@@ -52,10 +59,16 @@ function toolIssue(state: GameState, kind: DrawToolKind, player: number): string
   if (kitchen.usedTool) return 'Mỗi lượt chỉ được dùng một lá chức năng.';
   if (kind === FIRE_COAT.kind && kitchen.coats?.[player]) return 'Bạn đang mặc Áo chống lửa.';
   if (kind === 'first-aid' && kitchen.lives[player] >= FUSE_LIVES) return 'Bạn đang đủ mạng.';
-  if (['radar', 'hood-fan', 'bottom-tongs'].includes(kind) && state.deck.length < 2) return 'Cần ít nhất hai lá trong chồng úp.';
+  if (['radar', 'hood-fan', 'bottom-tongs', 'heat-gauge'].includes(kind) && state.deck.length < 2) return 'Cần ít nhất hai lá trong chồng úp.';
   if (kind === 'swap-supplies' && state.players[player].hand.length < 2) return 'Bạn cần một lá khác để đổi.';
   if (kind === 'salvage-box' && salvageIndex(state) < 0) return 'Chồng bỏ chưa có lá chức năng để lấy lại.';
   if (kind === 'supply-drawer' && supplyIndex(state) < 0) return 'Chồng úp đã hết lá không Nhiệt.';
+  if (kind === 'sealed-pouch' && kitchen.sealed?.[player]) return 'Túi bài của bạn đã được niêm phong.';
+  if (kind === 'ember-spoon') {
+    if (!state.deck.length) return 'Chồng úp đã hết bài.';
+    if (emberIndex(state) < 0) return 'Chồng bỏ chưa có lá Nhiệt.';
+  }
+  if (kind === 'blank-mold' && blankCount(state.discard) < 2) return 'Chồng bỏ chưa có đủ hai Lá trống.';
 }
 
 function canRespond(state: GameState, seat: number): boolean {
@@ -70,16 +83,28 @@ function discardCard(state: GameState, seat: number, index: number): Card {
   return card;
 }
 
+function breakSeal(state: GameState, target: number): boolean {
+  const sealed = state.kitchen!.sealed;
+  if (!sealed?.[target]) return false;
+  sealed[target] = false;
+  logEvent(state, 'kitchen-seal-block', `Túi niêm phong đã bảo vệ tay bài của ${state.players[target].name}.`, target);
+  return true;
+}
+
 export function endKitchenTurn(state: GameState): void {
   const kitchen = state.kitchen!;
+  const handoff = kitchen.handoff;
   kitchen.usedTool = false;
   kitchen.guard = false;
   kitchen.radar = false;
   if (kitchen.pantryLocks) kitchen.pantryLocks[state.current] = false;
   delete kitchen.drawBottom;
+  delete kitchen.gauge;
+  delete kitchen.handoff;
+  delete kitchen.inspection;
   delete kitchen.effect;
   state.stats.turns++;
-  state.current = nextPlayer(state);
+  state.current = handoff !== undefined && !state.players[handoff].eliminated ? handoff : nextPlayer(state);
   if (livingSeats(state).length === 1) {
     finishRound(state, state.current, () => 0);
     state.logs.at(-1)!.text = `${state.players[state.current].name} là mèo cuối cùng trụ lại!`;
@@ -135,7 +160,7 @@ function applyTool(state: GameState, effect: KitchenEffect): void {
       }
       break;
     case 'swap-supplies':
-      if (opponent && !opponent.eliminated && opponent.hand.length && player.hand.length) {
+      if (target !== undefined && opponent && !opponent.eliminated && opponent.hand.length && player.hand.length && !breakSeal(state, target)) {
         const own = Math.floor(random(state) * player.hand.length);
         const other = Math.floor(random(state) * opponent.hand.length);
         [player.hand[own], opponent.hand[other]] = [opponent.hand[other], player.hand[own]];
@@ -156,6 +181,34 @@ function applyTool(state: GameState, effect: KitchenEffect): void {
       logEvent(state, 'kitchen-take', `${player.name} lấy một lá từ Ngăn tiếp tế.`, actor, card.face);
       break;
     }
+    case 'heat-gauge': kitchen.gauge = true; break;
+    case 'shift-bell':
+      if (target !== undefined && opponent && !opponent.eliminated) {
+        kitchen.handoff = target;
+        logEvent(state, 'kitchen-handoff', `${opponent.name} được gọi vào ca kế tiếp.`, target);
+      }
+      break;
+    case 'sealed-pouch': kitchen.sealed![actor] = true; break;
+    case 'ember-spoon': {
+      const [card] = state.discard.splice(emberIndex(state), 1);
+      state.deck.splice(Math.floor(random(state) * state.deck.length), 0, card);
+      logEvent(state, 'kitchen-ember-return', `${player.name} đã trả một lá Nhiệt vào chồng úp.`, actor);
+      break;
+    }
+    case 'blank-mold': {
+      const blanks = state.discard.filter(card => card.face.kind === BLANK_CARD.kind).slice(-2);
+      const ids = new Set(blanks.map(card => card.id));
+      state.discard = state.discard.filter(card => !ids.has(card.id));
+      player.hand.push(...blanks);
+      logEvent(state, 'kitchen-blank-mold', `${player.name} lấy lại hai Lá trống.`, actor);
+      break;
+    }
+    case 'pantry-scope':
+      if (target !== undefined && opponent && !opponent.eliminated && opponent.hand.length) {
+        kitchen.inspection = { target, cards: shuffle(state, opponent.hand).slice(0, 3).map(card => ({ ...card.face })) };
+        logEvent(state, 'kitchen-scope', `${player.name} đã soi ngẫu nhiên bài của ${opponent.name}.`, actor);
+      }
+      break;
   }
 }
 
@@ -213,6 +266,7 @@ function takeWithBlanks(state: GameState, actor: number, target: number): string
   const blanks = hand.flatMap((card, index) => card.face.kind === BLANK_CARD.kind ? [index] : []).slice(0, BLANK_COMBO_SIZE);
   if (blanks.length < BLANK_COMBO_SIZE) return 'Cần đủ 3 lá trống để dùng combo.';
   for (const index of blanks.reverse()) discardCard(state, actor, index);
+  if (breakSeal(state, target)) return;
   const other = state.players[target];
   const [taken] = other.hand.splice(Math.floor(random(state) * other.hand.length), 1);
   hand.push(taken);
@@ -238,6 +292,7 @@ function applyHeat(state: GameState, seat: number, card?: Card): void {
   logEvent(state, 'fuse-blast', `BÙM! ${actor.name} mất 1 mạng.`, seat);
   if (kitchen.lives[seat] === 0) {
     actor.eliminated = true;
+    if (kitchen.sealed) kitchen.sealed[seat] = false;
     state.removed.push(...actor.hand.splice(0));
     logEvent(state, 'eliminated', `${actor.name} hết mạng.`, seat);
   }
@@ -245,7 +300,9 @@ function applyHeat(state: GameState, seat: number, card?: Card): void {
 
 function draw(state: GameState, player: number, second: boolean): void {
   const deck = state.deck;
-  const card = second ? deck.splice(deck.length - 2, 1)[0] : state.kitchen!.drawBottom ? deck.shift() : deck.pop();
+  const kitchen = state.kitchen!;
+  const bottom = kitchen.drawBottom || (second && kitchen.gauge);
+  const card = bottom ? deck.shift() : second ? deck.splice(deck.length - 2, 1)[0] : deck.pop();
   if (!card || heatKinds.has(card.face.kind)) {
     if (card) state.discard.push(card);
     applyHeat(state, player, card);
@@ -271,7 +328,7 @@ function act(original: GameState, action: GameAction): ActionResult {
     if (action.type === 'play') error = queueTool(state, action);
     else if (action.type === 'blank-combo') error = takeWithBlanks(state, action.player, action.target);
     else if (action.type === 'draw' || action.type === 'second-draw') {
-      if (action.type === 'second-draw' && (!state.kitchen!.radar || state.deck.length < 2)) return reject('Dùng Radar để chọn lá thứ hai.');
+      if (action.type === 'second-draw' && (!(state.kitchen!.radar || state.kitchen!.gauge) || state.deck.length < 2)) return reject('Lượt này bạn chỉ có thể bốc một lá.');
       draw(state, action.player, action.type === 'second-draw');
     } else error = 'Hãy dùng lá chức năng, dùng combo hoặc bốc bài.';
   }
@@ -297,6 +354,10 @@ export const fuseDrawAdapter: EngineAdapter = {
       ...(kitchen.coats ? { coats: [...kitchen.coats] } : {}),
       ...(kitchen.pantryLocks ? { pantryLocks: [...kitchen.pantryLocks] } : {}),
       ...(kitchen.drawBottom ? { drawBottom: true } : {}),
+      ...(kitchen.sealed ? { sealed: [...kitchen.sealed] } : {}),
+      ...(kitchen.handoff === undefined ? {} : { handoff: kitchen.handoff }),
+      ...(canAct && kitchen.gauge ? { gaugeTopHeat: heatKinds.has(state.deck.at(-1)!.face.kind) } : {}),
+      ...(canAct && kitchen.inspection ? { inspection: structuredClone(kitchen.inspection) } : {}),
       ...(canAct && kitchen.radar ? { choices: state.deck.slice(-2).reverse().map(card => ({ ...card.face })) } : {}),
       ...(kitchen.skipping ? { skipping: [...kitchen.skipping], canRespond: canReact,
         comboTargets: blankCount(view.hand) >= BLANK_COMBO_SIZE ? availableTargets.filter(seat => state.players[seat].hand.length > 0) : [],

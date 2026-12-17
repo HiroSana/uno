@@ -211,7 +211,7 @@ export default function App(){
     if(screen!=='game'||!view||modal||selected||completed||reveal)return;
     const key=(e:KeyboardEvent)=>{
       if(e.altKey||e.ctrlKey||e.metaKey||['INPUT','SELECT','TEXTAREA'].includes((e.target as HTMLElement).tagName))return;
-      if(e.key.toLowerCase()==='d'&&view.canDraw&&!view.kitchen?.choices){e.preventDefault();act({type:'draw',player:view.me});}
+      if(e.key.toLowerCase()==='d'&&view.canDraw&&!view.kitchen?.choices&&view.kitchen?.gaugeTopHeat===undefined){e.preventDefault();act({type:'draw',player:view.me});}
       if(e.key.toLowerCase()==='u'&&view.mode!==FUSE_CATS){e.preventDefault();callUno();}
     };
     document.addEventListener('keydown',key);return()=>document.removeEventListener('keydown',key);

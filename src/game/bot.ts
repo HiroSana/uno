@@ -94,7 +94,7 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
   if (view.phase === 'round-over' || view.phase === 'stalled' || view.players[view.me].eliminated) return null;
   const player = view.me;
   if (view.kitchen) {
-    const { heat, lives, choices, effect, canRespond, comboTargets, toolTargets, skipping, coats } = view.kitchen;
+    const { heat, lives, choices, effect, canRespond, comboTargets, toolTargets, skipping, coats, sealed, gaugeTopHeat } = view.kitchen;
     const tools = view.hand.filter(card => view.playableIds.includes(card.id));
     if (effect) {
       if (!canRespond) return null;
@@ -104,27 +104,34 @@ export function chooseBotAction(view: PlayerView, difficulty: Difficulty = 'norm
       return counter && threatening ? { type: 'play', player, cardId: counter.id } : { type: 'allow-tool', player };
     }
     if (!view.canDraw) return null;
+    if (gaugeTopHeat !== undefined) return { type: gaugeTopHeat ? 'second-draw' : 'draw', player };
     if (choices) {
       const danger = (kind: string) => SPARKS.some(spark => spark.kind === kind);
       return { type: danger(choices[0].kind) && !danger(choices[1].kind) ? 'second-draw' : 'draw', player };
     }
-    if (comboTargets?.length) {
-      const target = comboTargets.reduce((best, seat) => view.players[seat].count > view.players[best].count ? seat : best);
+    const exposedTargets = comboTargets?.filter(seat => !sealed?.[seat]);
+    if (exposedTargets?.length) {
+      const target = exposedTargets.reduce((best, seat) => view.players[seat].count > view.players[best].count ? seat : best);
       return { type: 'blank-combo', player, target };
     }
     const next = nextSeat(view);
     const useful: DrawToolKind[] = ['first-aid', FIRE_COAT.kind];
     if (!coats?.[player] && heat[player] === HEAT_LIMIT - 1) useful.push('skip-self');
-    useful.push('radar');
+    useful.push('radar','heat-gauge');
     if (heat[player] > 0) useful.push('cooler');
-    useful.push('mitt','salvage-box','supply-drawer');
+    useful.push('mitt','blank-mold','salvage-box','supply-drawer','pantry-scope');
+    if (view.players.some((opponent, seat) => seat !== player && !opponent.eliminated && opponent.count >= 3)) useful.push('sealed-pouch');
     if (!skipping?.[next]) useful.push('skip-opponent');
-    useful.push('pantry-lock','swap-supplies','hood-fan','bottom-tongs');
+    useful.push('pantry-lock','swap-supplies','shift-bell','hood-fan','bottom-tongs');
+    if (lives[player] > 1 || coats?.[player]) useful.push('ember-spoon');
     for (const kind of useful) {
       const tool = tools.find(card => card.face.kind === kind);
       if (!tool) continue;
       const targets = toolTargets?.[kind];
-      const target = targets?.includes(next) ? next : targets?.[0];
+      const candidates = kind === 'swap-supplies' ? targets?.filter(seat => !sealed?.[seat]) : targets;
+      if (targets && !candidates?.length) continue;
+      const target = kind === 'shift-bell' && candidates ? candidates.reduce((pick, seat) => lives[seat] < lives[pick] ? seat : pick) :
+        candidates?.includes(next) ? next : candidates?.[0];
       return { type: 'play', player, cardId: tool.id, ...(target === undefined ? {} : { target }) };
     }
     return { type: 'draw', player };

@@ -34,6 +34,13 @@
 .kitchen-card-pantry-lock { --card-edge:#f8a1c6; }
 .kitchen-card-bottom-tongs { --card-edge:#76eacb; }
 .kitchen-card-salvage-box { --card-edge:#d7a0ff; }
+.kitchen-card-heat-gauge, .kitchen-card-sealed-pouch { --card-edge:#76eacb; }
+.kitchen-card-shift-bell, .kitchen-card-ember-spoon { --card-edge:#ffd18e; }
+.kitchen-card-blank-mold, .kitchen-card-pantry-scope { --card-edge:#e5bef5; }
+.kitchen-inspection { display:grid; gap:6px; text-align:center; }
+.kitchen-inspection h2 { font-size:.9rem; }
+.kitchen-inspection > div { display:flex; justify-content:center; gap:7px; }
+.kitchen-inspection > div > span { width:clamp(69px,13vw,104px); }
 .kitchen-card-face img { display: block; flex: 1; width: 100%; min-height: 0; object-fit: cover; }
 .kitchen-card-title { display: grid; gap: 1px; padding: 5px 4px; border-top: 1px solid color-mix(in srgb,var(--card-edge) 48%,transparent); }
 .kitchen-card-title b { font-size: clamp(.68rem,2vw,.92rem); line-height: 1.2; }

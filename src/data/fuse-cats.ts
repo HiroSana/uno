@@ -46,9 +46,18 @@ export const EXTRA_DRAW_TOOLS = [
   { kind: 'salvage-box', name: 'Hộp nhặt lại', color: 'purple', badge: 'Lấy lá đã bỏ', text: 'Lấy lá chức năng gần nhất từ chồng bỏ. Hộp nhặt lại không thể lấy một Hộp nhặt lại khác.' },
   { kind: 'supply-drawer', name: 'Ngăn tiếp tế', color: 'green', badge: '+1 lá an toàn', text: 'Lấy riêng lá không Nhiệt gần đỉnh nhất vào tay. Các lá khác giữ nguyên thứ tự. Bạn vẫn phải bốc để hết lượt.' },
 ] as const;
-export const DRAW_TOOLS = [...ORIGINAL_DRAW_TOOLS, ...EXTRA_DRAW_TOOLS] as const;
+const PREVIOUS_DRAW_TOOLS = [...ORIGINAL_DRAW_TOOLS, ...EXTRA_DRAW_TOOLS] as const;
+export const NEW_DRAW_TOOLS = [
+  { kind: 'heat-gauge', name: 'Kính soi lửa', color: 'teal', badge: 'Soi đầu chồng', text: 'Biết riêng lá trên cùng có Nhiệt hay không. Sau đó chọn bốc lá trên hoặc lá dưới đáy để hết lượt.' },
+  { kind: 'shift-bell', name: 'Chuông đổi ca', color: 'yellow', badge: 'Chọn lượt sau', text: 'Chọn một đối thủ khác với người đến lượt theo thứ tự thường. Sau khi bạn bốc, đối thủ được chọn đi tiếp. Chỉ chọn được người không bị mất lượt.' },
+  { kind: 'sealed-pouch', name: 'Túi niêm phong', color: 'green', badge: 'Giữ bài trên tay', text: 'Giữ túi qua các lượt. Túi rách sau khi chặn một combo lấy bài hoặc một lần Đổi đồ trong bếp nhắm vào bạn.' },
+  { kind: 'ember-spoon', name: 'Muôi vun tro', color: 'orange', badge: 'Trả Nhiệt vào bài', text: 'Đưa lá Nhiệt gần nhất trong chồng bỏ vào một vị trí ngẫu nhiên bên dưới lá trên cùng của chồng úp.' },
+  { kind: 'blank-mold', name: 'Khuôn đúc phôi', color: 'purple', badge: 'Lấy 2 Lá trống', text: 'Lấy lại 2 Lá trống từ chồng bỏ. Chỉ dùng được khi chồng bỏ có đủ.' },
+  { kind: 'pantry-scope', name: 'Ống nhòm tủ', color: 'pink', badge: 'Xem 3 lá đối thủ', text: 'Chọn một đối thủ còn bài. Xem riêng tối đa 3 lá ngẫu nhiên trên tay họ đến hết lượt.' },
+] as const;
+export const DRAW_TOOLS = [...PREVIOUS_DRAW_TOOLS, ...NEW_DRAW_TOOLS] as const;
 export type DrawToolKind = typeof DRAW_TOOLS[number]['kind'];
-export const TARGETED_TOOLS: readonly DrawToolKind[] = ['skip-opponent', 'pantry-lock', 'swap-supplies'];
+export const TARGETED_TOOLS: readonly DrawToolKind[] = ['skip-opponent', 'pantry-lock', 'swap-supplies', 'shift-bell', 'pantry-scope'];
 export const CANCEL_CARD = { kind: 'cancel-tool', name: 'Hủy hiệu ứng', color: 'purple', badge: 'Phản ứng', text: 'Đánh khi đối thủ vừa dùng lá chức năng để ngăn hiệu ứng. Cả hai lá đều vào chồng bỏ.' } as const;
 export const BLANK_CARD = { kind: 'blank', name: 'Lá trống', color: 'purple', badge: 'Combo 3 lá', text: 'Một lá riêng lẻ không có hiệu ứng. Dùng 3 lá để lấy ngẫu nhiên 1 lá của đối thủ bạn chọn.' } as const;
 export const SPARKS = [
@@ -59,16 +68,22 @@ export const SPARKS = [
 export const DRAW_HAND_CARDS = [...DRAW_TOOLS, CANCEL_CARD, BLANK_CARD];
 export const DRAW_CARDS = [...DRAW_HAND_CARDS, ...SPARKS];
 export const ORIGINAL_DRAW_CARDS = [...ORIGINAL_DRAW_TOOLS, CANCEL_CARD, BLANK_CARD, ...SPARKS];
+export const PREVIOUS_DRAW_CARDS = [...PREVIOUS_DRAW_TOOLS, CANCEL_CARD, BLANK_CARD, ...SPARKS];
 const ORIGINAL_NON_BLANK_COPIES = {
   cooler: 5, mitt: 5, 'swap-heat': 5, radar: 5,
   'skip-self': 6, 'skip-opponent': 6, 'shuffle-draw': 6, 'cancel-tool': 7,
   spark: 7, ember: 7, flare: 7,
 };
 export const ORIGINAL_DRAW_COPIES = { ...ORIGINAL_NON_BLANK_COPIES, blank: 44 };
-const NON_BLANK_COPIES = {
+const PREVIOUS_NON_BLANK_COPIES = {
   ...ORIGINAL_NON_BLANK_COPIES,
   'first-aid': 3, 'hood-fan': 3, 'pantry-lock': 3, 'swap-supplies': 3,
   'bottom-tongs': 3, 'salvage-box': 3, 'supply-drawer': 3,
+};
+export const PREVIOUS_DRAW_COPIES = { ...PREVIOUS_NON_BLANK_COPIES, blank: 58 };
+const NON_BLANK_COPIES = {
+  ...PREVIOUS_NON_BLANK_COPIES,
+  'heat-gauge': 2, 'shift-bell': 2, 'sealed-pouch': 3, 'ember-spoon': 3, 'blank-mold': 2, 'pantry-scope': 4,
 };
 const nonBlankCount = Object.values(NON_BLANK_COPIES).reduce((total, count) => total + count, 0);
 export const DRAW_COPIES = { ...NON_BLANK_COPIES, blank: Math.round(nonBlankCount * 0.4 / 0.6) };
@@ -83,5 +98,6 @@ export const DRAW_RULES = [
   `Mỗi lá Nhiệt cộng 1 điểm nếu không được bảo vệ, rồi vào chồng bỏ. Đạt ${HEAT_LIMIT} Nhiệt thì mất 1 mạng và đặt Nhiệt về 0.`,
   'Áo chống lửa chặn lần nhận Nhiệt kế tiếp và giữ qua các lượt. Nếu Găng bếp đang bật, Găng bếp chặn trước và giữ lại áo.',
   'Radar cho bạn xem riêng hai lá đầu và chọn bốc một. Lá còn lại giữ ở trên cùng.',
+  'Túi niêm phong giữ qua các lượt và chặn đúng một lần lấy hoặc đổi bài. Lá dùng để tấn công vẫn vào chồng bỏ.',
   'Mèo cuối cùng còn mạng thắng. Khi hết chồng úp, bốc vẫn gây 2 Nhiệt. Hết giờ online sẽ tự bốc theo lựa chọn bốc đang được áp dụng.',
 ];
